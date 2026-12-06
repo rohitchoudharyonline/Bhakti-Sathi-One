@@ -71,12 +71,14 @@ export interface ItineraryDay {
 export interface HotelStay {
   id: string;
   name: string;
+  propertyType?: 'hotel' | 'houseboat';
   alternativeHotel?: string;
   city?: string;
   country?: string;
   location?: string;
   roomType: string;
   nights: number;
+  assignedNights?: number[];
   starRating?: number;
   checkInDate?: string;
   checkOutDate?: string;

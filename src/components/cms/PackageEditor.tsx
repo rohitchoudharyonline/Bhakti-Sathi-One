@@ -57,6 +57,11 @@ import {
 import { UniversalImageUploader } from './UniversalImageUploader';
 import { CMSSEOEditor } from './CMSSEOEditor';
 import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver';
+import {
+  detectProposalPropertyType,
+  formatAssignedNightsLabel,
+  normalizeHotelStar,
+} from '../../utils/hotelCategories';
 
 interface PackageEditorProps {
   initialPackage?: TourPackage | null;
@@ -132,6 +137,7 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
   }, [destinations]);
 
   const [activeTab, setActiveTab] = useState<'basic' | 'pricing' | 'itinerary' | 'inclusions' | 'hotels' | 'policies' | 'seo' | 'group'>('basic');
+  const [itineraryAccCategoryFilter, setItineraryAccCategoryFilter] = useState<'all' | 2 | 3 | 4 | 5>('all');
 
   // Form states
   const [title, setTitle] = useState(initialPackage?.title || '');
@@ -344,19 +350,24 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
   const [newExclusion, setNewExclusion] = useState('');
 
   // Hotels
-  const [hotels, setHotels] = useState<HotelStay[]>(
-    initialPackage?.hotels || [
+  const [hotels, setHotels] = useState<HotelStay[]>(() => {
+    const source = initialPackage?.hotels || [
       {
         id: 'h-1',
         name: 'Grand Royal Resort & Spa',
+        propertyType: 'hotel' as const,
         location: 'City Center / Riverfront',
         roomType: 'Deluxe Premier Suite with View',
         nights: 4,
         image: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=600&q=80',
         amenities: ['Free WiFi', 'Swimming Pool', 'Buffet Breakfast', 'Spa & Fitness Center'],
       },
-    ]
-  );
+    ];
+    return source.map((h) => ({
+      ...h,
+      propertyType: h.propertyType || detectProposalPropertyType(h.name, h.houseboatDetails),
+    }));
+  });
   
   const [fetchHotelUrl, setFetchHotelUrl] = useState('');
   const [isFetchingHotel, setIsFetchingHotel] = useState(false);
@@ -522,7 +533,26 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
       inclusions,
       exclusions,
       includedIcons,
-      hotels,
+      hotels: hotels.map((h) => {
+        const cleanAssigned = Array.from(
+          new Set(
+            (h.assignedNights || [])
+              .map((n) => Number(n))
+              .filter((n) => Number.isFinite(n) && n >= 1)
+          )
+        ).sort((a, b) => a - b);
+        const resolvedPropertyType =
+          h.propertyType || detectProposalPropertyType(h.name, h.houseboatDetails);
+        return {
+          ...h,
+          propertyType: resolvedPropertyType,
+          assignedNights: cleanAssigned.length > 0 ? cleanAssigned : undefined,
+          nights:
+            cleanAssigned.length > 0
+              ? cleanAssigned.length
+              : Math.max(1, Number(h.nights || 1)),
+        };
+      }),
       policies: {
         paymentPolicy: [],
         importantNotes,
@@ -604,10 +634,29 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
   };
 
   // Hotel helpers
+  const totalAccommodationNights = useMemo(() => {
+    const maxAssigned = hotels.reduce(
+      (max, h) => Math.max(max, ...(h.assignedNights || [0])),
+      0
+    );
+    return Math.max(
+      1,
+      Number(durationNights || 0),
+      itinerary.length > 1 ? itinerary.length - 1 : 1,
+      maxAssigned
+    );
+  }, [hotels, durationNights, itinerary.length]);
+
+  const accommodationNightNumbers = useMemo(
+    () => Array.from({ length: totalAccommodationNights }, (_, i) => i + 1),
+    [totalAccommodationNights]
+  );
+
   const handleAddHotel = () => {
     const newH: HotelStay = {
       id: `hotel-${Date.now().toString(36)}`,
       name: 'New Hotel / Resort',
+      propertyType: 'hotel',
       city: destination || 'City Center',
       location: destination || 'City Center',
       roomType: 'Deluxe Room with Breakfast',
@@ -616,6 +665,78 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
       amenities: ['Free WiFi', 'Breakfast Included', 'Swimming Pool'],
     };
     setHotels([...hotels, newH]);
+  };
+
+  const handleAddAccommodationStay = (propertyType: 'hotel' | 'houseboat') => {
+    const targetStar: 2 | 3 | 4 | 5 =
+      itineraryAccCategoryFilter !== 'all' ? itineraryAccCategoryFilter : 3;
+    const usedNightsInTier = new Set<number>();
+    hotels.forEach((h) => {
+      if (normalizeHotelStar(h.starRating) === targetStar && h.assignedNights) {
+        h.assignedNights.forEach((n) => usedNightsInTier.add(n));
+      }
+    });
+    const firstFreeNight =
+      accommodationNightNumbers.find((n) => !usedNightsInTier.has(n)) || 1;
+    const firstDayLoc = itinerary[firstFreeNight - 1]?.location || destination || 'City Center';
+
+    const newH: HotelStay = {
+      id: `hotel-${Date.now().toString(36)}`,
+      name: propertyType === 'houseboat' ? 'Deluxe Houseboat' : 'New Hotel / Resort',
+      propertyType,
+      starRating: targetStar,
+      city: firstDayLoc,
+      location: firstDayLoc,
+      roomType:
+        propertyType === 'houseboat'
+          ? 'Heritage Houseboat Room'
+          : 'Deluxe Room with Breakfast',
+      nights: 1,
+      assignedNights: [firstFreeNight],
+      image: '',
+      amenities:
+        propertyType === 'houseboat'
+          ? ['Lake View', 'Breakfast & Dinner Included', 'Hot Water']
+          : ['Free WiFi', 'Breakfast Included'],
+    };
+    setHotels((prev) => [...prev, newH]);
+  };
+
+  const handleToggleHotelNight = (hotelId: string, nightNum: number) => {
+    setHotels((prev) => {
+      const target = prev.find((h) => h.id === hotelId);
+      if (!target) return prev;
+      const targetStar = normalizeHotelStar(target.starRating);
+      const currentNights = new Set(target.assignedNights || []);
+      const isRemoving = currentNights.has(nightNum);
+
+      return prev.map((h) => {
+        if (h.id === hotelId) {
+          const updated = new Set(h.assignedNights || []);
+          if (isRemoving) {
+            updated.delete(nightNum);
+          } else {
+            updated.add(nightNum);
+          }
+          const sorted = Array.from(updated).sort((a, b) => a - b);
+          return {
+            ...h,
+            assignedNights: sorted.length > 0 ? sorted : undefined,
+            nights: sorted.length > 0 ? sorted.length : Math.max(1, h.nights || 1),
+          };
+        }
+        // When assigning nightNum to target, unassign it from sibling stays in the SAME category
+        if (!isRemoving && normalizeHotelStar(h.starRating) === targetStar && h.assignedNights?.includes(nightNum)) {
+          const remaining = h.assignedNights.filter((n) => n !== nightNum).sort((a, b) => a - b);
+          return {
+            ...h,
+            assignedNights: remaining.length > 0 ? remaining : undefined,
+            nights: remaining.length > 0 ? remaining.length : Math.max(1, h.nights || 1),
+          };
+        }
+        return h;
+      });
+    });
   };
 
   const handleUpdateHotel = (hotelId: string, updates: Partial<HotelStay>) => {
@@ -1670,6 +1791,384 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* DEDICATED ACCOMMODATION SECTION (Night-Wise Hotel & Houseboat Mapping) */}
+            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-2xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                    <Building className="w-4 h-4 text-brand" />
+                    Accommodation ({hotels.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Map specific Hotels or Houseboats to each tour night separately from general sightseeing activities above.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleAddAccommodationStay('hotel')}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <Building className="w-3.5 h-3.5" />
+                    <span>Add Hotel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddAccommodationStay('houseboat')}
+                    className="px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <Ship className="w-3.5 h-3.5" />
+                    <span>Add Houseboat</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Category Filter Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setItineraryAccCategoryFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      itineraryAccCategoryFilter === 'all'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    All Categories ({hotels.length})
+                  </button>
+                  {HOTEL_CATEGORY_OPTIONS.map((opt) => {
+                    const count = hotels.filter(
+                      (h) => normalizeHotelStar(h.starRating) === opt.starRating
+                    ).length;
+                    const active = itineraryAccCategoryFilter === opt.starRating;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setItineraryAccCategoryFilter(opt.starRating)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-brand text-white border-brand shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('hotels')}
+                  className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                >
+                  Open Hotels & Photos Tab →
+                </button>
+              </div>
+
+              {/* Night Plan Overview Bar */}
+              {(() => {
+                const scopedHotels =
+                  itineraryAccCategoryFilter === 'all'
+                    ? hotels
+                    : hotels.filter(
+                        (h) => normalizeHotelStar(h.starRating) === itineraryAccCategoryFilter
+                      );
+                const distinctStars = Array.from(
+                  new Set(
+                    scopedHotels
+                      .map((h) => normalizeHotelStar(h.starRating))
+                      .filter((s): s is 2 | 3 | 4 | 5 => s !== null)
+                  )
+                );
+                const showSingleCategorySummary =
+                  itineraryAccCategoryFilter !== 'all' || distinctStars.length <= 1;
+
+                return (
+                  <div className="space-y-4">
+                    {showSingleCategorySummary && scopedHotels.length > 0 && (
+                      <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                            Night-Wise Allocation ({totalAccommodationNights} {totalAccommodationNights === 1 ? 'Night' : 'Nights'})
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            Tap any Night pill inside a stay card below to assign or move it
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {accommodationNightNumbers.map((nightNum) => {
+                            const matchedStay = scopedHotels.find((h) =>
+                              h.assignedNights?.includes(nightNum)
+                            );
+                            const isHouseboat =
+                              matchedStay &&
+                              (matchedStay.propertyType ||
+                                detectProposalPropertyType(matchedStay.name, matchedStay.houseboatDetails)) === 'houseboat';
+                            const dayMeta = itinerary[nightNum - 1];
+                            return (
+                              <div
+                                key={nightNum}
+                                title={dayMeta ? `Day ${nightNum}: ${dayMeta.location || dayMeta.title}` : `Night ${nightNum}`}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 ${
+                                  matchedStay
+                                    ? isHouseboat
+                                      ? 'bg-teal-50 border-teal-200 text-teal-800'
+                                      : 'bg-red-50/70 border-brand/25 text-brand'
+                                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                                }`}
+                              >
+                                <span className="font-black">Night {nightNum}:</span>
+                                {matchedStay ? (
+                                  <span className="flex items-center gap-1">
+                                    {isHouseboat ? (
+                                      <Ship className="w-3 h-3 shrink-0" />
+                                    ) : (
+                                      <Building className="w-3 h-3 shrink-0" />
+                                    )}
+                                    <span className="max-w-[140px] truncate">{matchedStay.name}</span>
+                                  </span>
+                                ) : (
+                                  <span>Unassigned</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {scopedHotels.length === 0 ? (
+                      <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-6 text-center space-y-2">
+                        <p className="text-xs font-bold text-slate-700">
+                          No stays added for this category yet.
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Use &ldquo;Add Hotel&rdquo; or &ldquo;Add Houseboat&rdquo; above to map stays to specific nights.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {scopedHotels.map((hotel) => {
+                          const normalizedStar = normalizeHotelStar(hotel.starRating);
+                          const matchedCategory = HOTEL_CATEGORY_OPTIONS.find(
+                            (opt) => opt.starRating === normalizedStar
+                          );
+                          const propType =
+                            hotel.propertyType ||
+                            detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
+                          const assigned = hotel.assignedNights || [];
+
+                          return (
+                            <div
+                              key={hotel.id}
+                              className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200 hover:border-brand/40 transition space-y-3.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                                      propType === 'houseboat'
+                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                        : 'bg-slate-200/70 text-slate-800 border-slate-300'
+                                    }`}
+                                  >
+                                    {propType === 'houseboat' ? (
+                                      <Ship className="w-3 h-3" />
+                                    ) : (
+                                      <Building className="w-3 h-3" />
+                                    )}
+                                    {propType === 'houseboat' ? 'Houseboat' : 'Hotel'}
+                                  </span>
+
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                      matchedCategory
+                                        ? 'bg-red-50 text-brand border-brand/25'
+                                        : 'bg-slate-200/70 text-slate-600 border-slate-300'
+                                    }`}
+                                  >
+                                    {matchedCategory ? matchedCategory.label : 'Category Not Set'}
+                                  </span>
+
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-700">
+                                    {formatAssignedNightsLabel(hotel.assignedNights, hotel.nights)}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {/* 1-tap Hotel vs Houseboat switcher */}
+                                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateHotel(hotel.id, { propertyType: 'hotel' })
+                                      }
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                                        propType === 'hotel'
+                                          ? 'bg-slate-900 text-white'
+                                          : 'text-slate-600 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      <Building className="w-3 h-3" />
+                                      Hotel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateHotel(hotel.id, { propertyType: 'houseboat' })
+                                      }
+                                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                                        propType === 'houseboat'
+                                          ? 'bg-teal-700 text-white'
+                                          : 'text-slate-600 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      <Ship className="w-3 h-3" />
+                                      Houseboat
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteHotel(hotel.id)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition cursor-pointer"
+                                    title="Delete Stay"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
+                                <div className="sm:col-span-5">
+                                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                                    {propType === 'houseboat' ? 'Houseboat Name *' : 'Hotel / Resort Name *'}
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={hotel.name}
+                                    onChange={(e) =>
+                                      handleUpdateHotel(hotel.id, { name: e.target.value })
+                                    }
+                                    placeholder={
+                                      propType === 'houseboat'
+                                        ? 'e.g. Royal Group of Houseboats'
+                                        : 'e.g. The Hermitage / White Water Resort'
+                                    }
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold focus:border-brand focus:outline-hidden"
+                                  />
+                                </div>
+
+                                <div className="sm:col-span-4">
+                                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                                    Location / City
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={hotel.location || hotel.city || ''}
+                                    onChange={(e) =>
+                                      handleUpdateHotel(hotel.id, {
+                                        location: e.target.value,
+                                        city: e.target.value,
+                                      })
+                                    }
+                                    placeholder="e.g. Srinagar / Pahalgam"
+                                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold focus:border-brand focus:outline-hidden"
+                                  />
+                                </div>
+
+                                <div className="sm:col-span-3">
+                                  <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                                    Category
+                                  </label>
+                                  <select
+                                    value={normalizedStar ? String(normalizedStar) : ''}
+                                    onChange={(e) =>
+                                      handleUpdateHotel(hotel.id, {
+                                        starRating: e.target.value
+                                          ? Number(e.target.value)
+                                          : undefined,
+                                      })
+                                    }
+                                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-bold text-slate-900 focus:border-brand focus:outline-hidden"
+                                  >
+                                    <option value="">Not Specified</option>
+                                    {HOTEL_CATEGORY_OPTIONS.map((opt) => (
+                                      <option key={opt.key} value={String(opt.starRating)}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                {/* Night-Wise Assignment Pills */}
+                                <div className="sm:col-span-12">
+                                  <label className="text-[11px] font-bold text-slate-700 block mb-1.5">
+                                    Assign Nights for this {propType === 'houseboat' ? 'Houseboat' : 'Hotel'}
+                                  </label>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {accommodationNightNumbers.map((nightNum) => {
+                                      const isSelected = assigned.includes(nightNum);
+                                      const siblingOwner = !isSelected
+                                        ? hotels.find(
+                                            (other) =>
+                                              other.id !== hotel.id &&
+                                              normalizeHotelStar(other.starRating) === normalizedStar &&
+                                              other.assignedNights?.includes(nightNum)
+                                          )
+                                        : undefined;
+                                      const dayMeta = itinerary[nightNum - 1];
+                                      return (
+                                        <button
+                                          key={nightNum}
+                                          type="button"
+                                          onClick={() => handleToggleHotelNight(hotel.id, nightNum)}
+                                          title={
+                                            dayMeta
+                                              ? `Night ${nightNum} (after Day ${nightNum}: ${dayMeta.location || dayMeta.title})${siblingOwner ? ` — currently on ${siblingOwner.name}` : ''}`
+                                              : `Night ${nightNum}`
+                                          }
+                                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer flex items-center gap-1 ${
+                                            isSelected
+                                              ? propType === 'houseboat'
+                                                ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
+                                                : 'bg-brand text-white border-brand shadow-2xs'
+                                              : siblingOwner
+                                                ? 'bg-white text-slate-500 border-slate-200 hover:border-brand/50'
+                                                : 'bg-white text-slate-800 border-slate-300 hover:border-brand'
+                                          }`}
+                                        >
+                                          <span>{isSelected ? `✓ Night ${nightNum}` : `Night ${nightNum}`}</span>
+                                          {dayMeta?.location && (
+                                            <span
+                                              className={`text-[10px] font-medium ${
+                                                isSelected ? 'text-white/85' : 'text-slate-400'
+                                              }`}
+                                            >
+                                              ({dayMeta.location.split('/')[0].split(',')[0].trim()})
+                                            </span>
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
           </div>
         )}
 
@@ -2106,15 +2605,33 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
                   const rawStar = Number(hotel.starRating);
                   const normalizedStar = rawStar > 0 ? Math.min(5, Math.max(2, Math.round(rawStar))) : undefined;
                   const matchedCategory = HOTEL_CATEGORY_OPTIONS.find((opt) => opt.starRating === normalizedStar);
+                  const propType =
+                    hotel.propertyType ||
+                    detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
+                  const assigned = hotel.assignedNights || [];
 
                   return (
                   <div
                     key={hotel.id}
                     className="bg-slate-50 rounded-2xl p-4 sm:p-6 border border-slate-200 hover:border-brand/40 transition space-y-4"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center flex-wrap gap-2">
                         <span className="text-xs font-bold text-slate-900">{hotel.name}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                            propType === 'houseboat'
+                              ? 'bg-teal-50 text-teal-800 border-teal-200'
+                              : 'bg-slate-200/70 text-slate-700 border-slate-300'
+                          }`}
+                        >
+                          {propType === 'houseboat' ? (
+                            <Ship className="w-3 h-3" />
+                          ) : (
+                            <Building className="w-3 h-3" />
+                          )}
+                          {propType === 'houseboat' ? 'Houseboat' : 'Hotel'}
+                        </span>
                         <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
                           matchedCategory
                             ? 'bg-red-50 text-[#9b0000] border-[#9b0000]/25'
@@ -2122,19 +2639,52 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
                         }`}>
                           {matchedCategory ? matchedCategory.label : 'Category Not Set'}
                         </span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-700">
+                          {formatAssignedNightsLabel(hotel.assignedNights, hotel.nights)}
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHotel(hotel.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateHotel(hotel.id, { propertyType: 'hotel' })}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                              propType === 'hotel'
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Building className="w-3 h-3" />
+                            Hotel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateHotel(hotel.id, { propertyType: 'houseboat' })}
+                            className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                              propType === 'houseboat'
+                                ? 'bg-teal-700 text-white'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Ship className="w-3 h-3" />
+                            Houseboat
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHotel(hotel.id)}
+                          className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
                       <div className="sm:col-span-6">
-                        <label className="font-bold text-slate-700 block mb-1">Hotel Name *</label>
+                        <label className="font-bold text-slate-700 block mb-1">
+                          {propType === 'houseboat' ? 'Houseboat Name *' : 'Hotel Name *'}
+                        </label>
                         <input
                           type="text"
                           value={hotel.name}
@@ -2176,6 +2726,33 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
                           }
                           className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 focus:border-brand focus:outline-hidden font-semibold"
                         />
+                      </div>
+
+                      <div className="sm:col-span-12">
+                        <label className="font-bold text-slate-700 block mb-1.5">
+                          Assigned Stay Nights (Synced with Itinerary Accommodation)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {accommodationNightNumbers.map((nightNum) => {
+                            const isSelected = assigned.includes(nightNum);
+                            return (
+                              <button
+                                key={nightNum}
+                                type="button"
+                                onClick={() => handleToggleHotelNight(hotel.id, nightNum)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                  isSelected
+                                    ? propType === 'houseboat'
+                                      ? 'bg-teal-700 text-white border-teal-700'
+                                      : 'bg-brand text-white border-brand'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-brand'
+                                }`}
+                              >
+                                {isSelected ? `✓ Night ${nightNum}` : `Night ${nightNum}`}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       <div className="sm:col-span-4">

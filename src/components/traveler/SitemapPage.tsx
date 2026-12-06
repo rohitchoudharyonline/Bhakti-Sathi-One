@@ -27,11 +27,13 @@ export const SitemapPage: React.FC = () => {
     destinations,
     guides,
     customPages,
+    cityPages,
     navigateToHome,
     navigateToPackage,
     navigateToDestination,
     navigateToGuideDetail,
     navigateToCustomPage,
+    navigateToCityPage,
     navigateToInfoPage,
     navigateToGuideHub,
     navigateToAllTours,
@@ -39,7 +41,7 @@ export const SitemapPage: React.FC = () => {
   } = useTours();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'all' | 'packages' | 'destinations' | 'guides' | 'pages'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'packages' | 'destinations' | 'city-pages' | 'guides' | 'pages'>('all');
   const [viewingXml, setViewingXml] = useState(false);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://holidayshunt.com';
@@ -127,7 +129,25 @@ export const SitemapPage: React.FC = () => {
     );
   }, [customPages, searchQuery]);
 
-  const totalUrls = corePages.length + packages.length + destinationList.length + guides.filter(g => g.status === 'published').length + customPages.filter(p => p.status === 'published').length;
+  const filteredCityPages = useMemo(() => {
+    const published = cityPages.filter((p) => p.status === 'published');
+    if (!searchQuery.trim()) return published;
+    const q = searchQuery.toLowerCase();
+    return published.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.cityName.toLowerCase().includes(q) ||
+        (p.destinationName || '').toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q)
+    );
+  }, [cityPages, searchQuery]);
+
+  const publishedCityPagesCount = useMemo(
+    () => cityPages.filter((p) => p.status === 'published').length,
+    [cityPages]
+  );
+
+  const totalUrls = corePages.length + packages.length + destinationList.length + guides.filter(g => g.status === 'published').length + customPages.filter(p => p.status === 'published').length + publishedCityPagesCount;
 
   // Auto-generate XML content
   const xmlContent = useMemo(() => {
@@ -151,6 +171,11 @@ export const SitemapPage: React.FC = () => {
       entries.push({ loc: `${baseUrl}/destination/${d.slug}`, lastmod: today, changefreq: 'weekly', priority: '0.8' });
     });
 
+    // City Landing Pages
+    cityPages.filter(p => p.status === 'published').forEach(cp => {
+      entries.push({ loc: `${baseUrl}/${cp.slug}`, lastmod: today, changefreq: 'weekly', priority: '0.8' });
+    });
+
     // Guides
     guides.filter(g => g.status === 'published').forEach(g => {
       entries.push({ loc: `${baseUrl}/guide/${g.slug}`, lastmod: today, changefreq: 'weekly', priority: '0.8' });
@@ -170,7 +195,7 @@ export const SitemapPage: React.FC = () => {
   </url>`).join('\n');
 
     return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>`;
-  }, [corePages, packages, destinationList, guides, customPages]);
+  }, [corePages, packages, destinationList, cityPages, guides, customPages]);
 
   const handleDownloadXml = () => {
     const blob = new Blob([xmlContent], { type: 'application/xml' });
@@ -261,6 +286,7 @@ export const SitemapPage: React.FC = () => {
                   { id: 'all', label: 'All Links', count: totalUrls },
                   { id: 'packages', label: 'Yatra Packages', count: packages.length },
                   { id: 'destinations', label: 'Destinations', count: destinationList.length },
+                  { id: 'city-pages', label: 'City Pages', count: publishedCityPagesCount },
                   { id: 'guides', label: 'Temple Guides', count: guides.filter(g => g.status === 'published').length },
                   { id: 'pages', label: 'Core & Custom Pages', count: corePages.length + customPages.filter(p => p.status === 'published').length },
                 ].map((t) => (
@@ -402,6 +428,47 @@ export const SitemapPage: React.FC = () => {
                       )}
                       <p className="text-[10px] text-stone-400 font-mono">
                         /destination/{dest.slug}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 2.5 Departure-City Landing Pages */}
+            {(activeTab === 'all' || activeTab === 'city-pages') && filteredCityPages.length > 0 && (
+              <div className="bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-4 shadow-2xs">
+                <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="p-2 rounded-xl bg-rose-50 text-[#9b0000]">
+                      <Globe className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-base sm:text-lg font-black text-stone-900">
+                        Departure City Tour Pages ({filteredCityPages.length})
+                      </h2>
+                      <p className="text-xs text-stone-500">
+                        City-specific departure guides and curated packages across major Indian cities
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {filteredCityPages.map((cp) => (
+                    <div
+                      key={cp.id}
+                      onClick={() => navigateToCityPage(cp.slug)}
+                      className="p-3 rounded-xl border border-stone-200 hover:border-[#9b0000] hover:shadow-xs transition bg-stone-50/50 hover:bg-white cursor-pointer group space-y-1"
+                    >
+                      <span className="text-[10px] font-bold text-[#9b0000] uppercase">
+                        From {cp.cityName}
+                      </span>
+                      <h3 className="text-xs font-bold text-stone-900 group-hover:text-[#9b0000] transition line-clamp-2">
+                        {cp.title}
+                      </h3>
+                      <p className="text-[10px] text-stone-400 font-mono truncate">
+                        /{cp.slug}
                       </p>
                     </div>
                   ))}

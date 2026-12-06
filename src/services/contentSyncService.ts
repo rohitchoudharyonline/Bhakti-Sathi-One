@@ -35,6 +35,7 @@ export const SYNCED_REGISTRIES: SyncedRegistryDef[] = [
   { id: 'registry-guide-categories', storageKey: 'hh_guide_categories_v1', title: 'Guide Categories Registry', contentType: 'shared_local_state' },
   { id: 'registry-custom-pages-v2', storageKey: 'hh_custom_pages_v2', title: 'Custom Pages Registry', contentType: 'shared_local_state' },
   { id: 'registry-custom-pages', storageKey: 'hh_custom_pages_v1', title: 'Legacy Custom Pages Registry', contentType: 'shared_local_state' },
+  { id: 'registry-city-pages-v1', storageKey: 'hh_city_landing_pages_v1', title: 'City SEO Landing Pages Registry', contentType: 'shared_local_state' },
   { id: 'registry-page-seo', storageKey: 'hh_page_seo_configs_v1', title: 'Page SEO Configs Registry', contentType: 'shared_local_state' },
   { id: 'registry-media-assets-v2', storageKey: 'hh_media_assets_v2', title: 'Media Assets Registry', contentType: 'shared_local_state' },
   { id: 'registry-media-assets', storageKey: 'hh_media_assets_v1', title: 'Legacy Media Assets Registry', contentType: 'shared_local_state' },

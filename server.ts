@@ -1757,48 +1757,102 @@ app.get('/sitemap.xml', (_req, res) => {
   const baseUrl = 'https://holidayshunt.com';
   const today = new Date().toISOString().split('T')[0];
 
-  const staticRoutes = [
-    { loc: '/', changefreq: 'daily', priority: '1.0' },
-    { loc: '/sitemap', changefreq: 'daily', priority: '0.9' },
-    { loc: '/tours', changefreq: 'daily', priority: '0.9' },
-    { loc: '/destinations', changefreq: 'daily', priority: '0.9' },
-    { loc: '/guide', changefreq: 'daily', priority: '0.9' },
-    { loc: '/travel-blog', changefreq: 'daily', priority: '0.9' },
-    { loc: '/reviews', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/info/about', changefreq: 'monthly', priority: '0.7' },
-    { loc: '/info/locate_us', changefreq: 'monthly', priority: '0.7' },
-    { loc: '/info/faq', changefreq: 'weekly', priority: '0.7' },
-    { loc: '/info/careers', changefreq: 'monthly', priority: '0.6' },
-    { loc: '/info/terms', changefreq: 'monthly', priority: '0.5' },
-    { loc: '/info/cancellation', changefreq: 'monthly', priority: '0.5' },
-    { loc: '/info/privacy', changefreq: 'monthly', priority: '0.5' },
-    { loc: '/info/security', changefreq: 'monthly', priority: '0.6' },
-    { loc: '/destination/kashmir', changefreq: 'weekly', priority: '0.9' },
-    { loc: '/destination/himachal-devi-darshan', changefreq: 'weekly', priority: '0.9' },
-    { loc: '/destination/jammu-kashmir', changefreq: 'weekly', priority: '0.9' },
-    { loc: '/destination/vaishno-devi', changefreq: 'weekly', priority: '0.9' },
-    { loc: '/destination/ladakh', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/amritsar', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/goa', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/kerala', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/thailand', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/vietnam', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/bali', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/destination/japan', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/guide/himachal-pradesh-devi-darshan-guide', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/guide/himachal-9-devi-yatra-guide', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/guide/jwala-ji-temple-guide', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/guide/chintpurni-temple-guide', changefreq: 'weekly', priority: '0.8' },
-    { loc: '/guide/naina-devi-temple-guide', changefreq: 'weekly', priority: '0.8' },
+  const parseRegistry = (id: string): any => {
+    const row = serverContentsStore.get(id);
+    if (!row || row.status !== 'published') return null;
+    try {
+      const val = row.structured_content?.value ?? row.structured_content;
+      return typeof val === 'string' ? JSON.parse(val) : val;
+    } catch {
+      return null;
+    }
+  };
+
+  const urlMap = new Map<string, { loc: string; lastmod: string; changefreq: string; priority: string }>();
+  const addEntry = (pathSeg: string, changefreq: string, priority: string, lastmod = today) => {
+    const normalizedPath = pathSeg.startsWith('/') ? pathSeg : `/${pathSeg}`;
+    urlMap.set(normalizedPath, { loc: normalizedPath, lastmod: String(lastmod).slice(0, 10) || today, changefreq, priority });
+  };
+
+  const coreRoutes: Array<[string, string, string]> = [
+    ['/', 'daily', '1.0'],
+    ['/sitemap', 'daily', '0.9'],
+    ['/tours', 'daily', '0.9'],
+    ['/destinations', 'daily', '0.9'],
+    ['/guide', 'daily', '0.9'],
+    ['/travel-blog', 'daily', '0.9'],
+    ['/reviews', 'weekly', '0.8'],
+    ['/info/about', 'monthly', '0.7'],
+    ['/info/locate_us', 'monthly', '0.7'],
+    ['/info/faq', 'weekly', '0.7'],
+    ['/info/careers', 'monthly', '0.6'],
+    ['/info/terms', 'monthly', '0.5'],
+    ['/info/cancellation', 'monthly', '0.5'],
+    ['/info/privacy', 'monthly', '0.5'],
+    ['/info/security', 'monthly', '0.6'],
   ];
+  for (const [p, freq, prio] of coreRoutes) addEntry(p, freq, prio, today);
+
+  const deletedRaw = parseRegistry('registry-deleted-packages');
+  const deletedSet = new Set<string>(
+    Array.isArray(deletedRaw) ? deletedRaw.map((x: any) => String(x).trim().toLowerCase()).filter(Boolean) : []
+  );
+
+  const packages = parseRegistry('registry-packages');
+  if (Array.isArray(packages)) {
+    for (const pkg of packages) {
+      const id = String(pkg?.id || '').trim().toLowerCase();
+      const slug = String(pkg?.slug || '').trim().toLowerCase();
+      if (!id || !slug || deletedSet.has(id)) continue;
+      if (pkg?.status && pkg.status !== 'published') continue;
+      addEntry(`/tours/${encodeURIComponent(slug)}`, 'weekly', '0.9', pkg?.updatedAt || today);
+    }
+  }
+
+  const dests = parseRegistry('registry-destinations');
+  if (dests && typeof dests === 'object') {
+    const list = Array.isArray(dests) ? dests : Object.values(dests);
+    for (const d of list as any[]) {
+      const slug = String(d?.slug || '').trim();
+      if (!slug) continue;
+      addEntry(`/destination/${encodeURIComponent(slug)}`, 'weekly', '0.8', d?.updatedAt || today);
+    }
+  }
+
+  const guides = parseRegistry('registry-guides-v2');
+  if (Array.isArray(guides)) {
+    for (const g of guides) {
+      const slug = String(g?.slug || '').trim();
+      if (!slug || g?.status !== 'published') continue;
+      addEntry(`/guide/${encodeURIComponent(slug)}`, 'weekly', '0.8', g?.updatedAt || today);
+    }
+  }
+
+  const customPages = parseRegistry('registry-custom-pages-v2');
+  if (Array.isArray(customPages)) {
+    for (const cp of customPages) {
+      const slug = String(cp?.slug || '').trim();
+      if (!slug || cp?.status !== 'published') continue;
+      addEntry(`/page/${encodeURIComponent(slug)}`, 'monthly', '0.7', cp?.updatedAt || today);
+    }
+  }
+
+  const cityPages = parseRegistry('registry-city-pages-v1');
+  if (Array.isArray(cityPages)) {
+    for (const cityPage of cityPages) {
+      const slug = String(cityPage?.slug || '').trim().replace(/^\/+|\/+$/g, '');
+      if (!slug || cityPage?.status !== 'published') continue;
+      addEntry(`/${encodeURIComponent(slug)}`, 'weekly', '0.8', cityPage?.updatedAt || today);
+    }
+  }
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${staticRoutes
+${Array.from(urlMap.values())
   .map(
     (r) => `  <url>
-    <loc>${baseUrl}${r.loc}</loc>
-    <lastmod>${today}</lastmod>
+    <loc>${escapeHtml(`${baseUrl}${r.loc}`)}</loc>
+    <lastmod>${escapeHtml(r.lastmod)}</lastmod>
     <changefreq>${r.changefreq}</changefreq>
     <priority>${r.priority}</priority>
   </url>`
@@ -1807,7 +1861,7 @@ ${staticRoutes
 </urlset>`;
 
   res.setHeader('Content-Type', 'application/xml');
-  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('Cache-Control', 'no-store');
   return res.send(xml);
 });
 

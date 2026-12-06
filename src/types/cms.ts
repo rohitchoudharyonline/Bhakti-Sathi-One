@@ -183,3 +183,38 @@ export interface RedirectRule {
   notes?: string;
   createdAt: string;
 }
+
+export interface CityLandingPage {
+  id: string;
+  slug: string;
+  pageType: 'destination-city' | 'city-hub';
+  cityName: string;
+  citySlug: string;
+  cityState: string;
+  destinationSlug?: string;
+  destinationName?: string;
+  title: string;
+  subtitle?: string;
+  introContent: string;
+  howToReachByAir: string;
+  howToReachByTrain: string;
+  howToReachByRoad?: string;
+  bestTimeTip?: string;
+  heroImage?: string;
+  faqs: Array<{ question: string; answer: string }>;
+  status: 'published' | 'draft';
+  seo: {
+    focusKeyword: string;
+    secondaryKeywords?: string;
+    metaTitle: string;
+    metaDescription: string;
+    ogTitle?: string;
+    ogDescription?: string;
+    ogImage?: string;
+    canonicalUrl?: string;
+    noIndex?: boolean;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+

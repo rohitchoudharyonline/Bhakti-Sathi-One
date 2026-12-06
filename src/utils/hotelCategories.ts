@@ -339,10 +339,14 @@ export function parseHotelsTextToEntries(
       return {
         id: matched.id || `prop-hotel-${idx}-${Date.now().toString(36)}`,
         name: matched.name,
-        propertyType: detectProposalPropertyType(matched.name, matched.houseboatDetails),
+        propertyType: matched.propertyType || detectProposalPropertyType(matched.name, matched.houseboatDetails),
         alternativeHotel: matched.alternativeHotel || '',
         location: matched.location || matched.city || pkg?.destination || '',
         nights: Math.max(1, Number(matched.nights || 1)),
+        assignedNights:
+          matched.assignedNights && matched.assignedNights.length > 0
+            ? [...matched.assignedNights]
+            : undefined,
         roomType: matched.roomType || tierPkgConfig?.roomType || 'Deluxe Room',
         mealPlan: matched.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
         starRating: star,
@@ -405,10 +409,15 @@ export function buildProposalHotelEntriesForTier(
       tierHotels.map((h, idx) => ({
         id: h.id || `prop-hotel-${idx}-${Date.now().toString(36)}`,
         name: h.name || '',
-        propertyType: detectProposalPropertyType(h.name, h.houseboatDetails),
+        propertyType: h.propertyType || detectProposalPropertyType(h.name, h.houseboatDetails),
         alternativeHotel: h.alternativeHotel || '',
         location: (h.location || h.city || pkg?.destination || '').trim(),
-        nights: Math.max(1, Number(h.nights || 1)),
+        nights:
+          h.assignedNights && h.assignedNights.length > 0
+            ? h.assignedNights.length
+            : Math.max(1, Number(h.nights || 1)),
+        assignedNights:
+          h.assignedNights && h.assignedNights.length > 0 ? [...h.assignedNights] : undefined,
         roomType: h.roomType || tierPkgConfig?.roomType || 'Deluxe Room',
         mealPlan: h.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
         starRating: normalizeHotelStar(h.starRating) || opt?.starRating || undefined,

@@ -35,6 +35,7 @@ type ContentSection =
   | 'tour-types'
   | 'site-pages'
   | 'destinations'
+  | 'city-pages'
   | 'guides'
   | 'custom-pages'
   | 'redirects';
@@ -51,6 +52,8 @@ export const SEOManager: React.FC = () => {
     updateGuide,
     customPages,
     updateCustomPage,
+    cityPages,
+    updateCityPage,
     pageSeoConfigs,
     updatePageSeoConfig,
     deletePageSeoConfig,
@@ -204,8 +207,30 @@ export const SEOManager: React.FC = () => {
       });
     });
 
+    // 6. Bulk City Landing Pages
+    cityPages.forEach((cp) => {
+      const canonical = cp.seo?.canonicalUrl || `https://holidayshunt.com/${cp.slug}`;
+      items.push({
+        id: cp.id,
+        itemType: 'city-page',
+        name: cp.title,
+        slug: cp.slug,
+        path: `/${cp.slug}`,
+        canonicalUrl: canonical,
+        focusKeyword: cp.seo?.focusKeyword || `${cp.destinationName || 'India'} tour from ${cp.cityName}`,
+        metaTitle: cp.seo?.metaTitle || `${cp.title} | Holidays Hunt`,
+        metaDescription: cp.seo?.metaDescription || cp.subtitle || '',
+        destination: cp.destinationName ? `${cp.destinationName} (${cp.cityName})` : cp.cityName,
+        overview: cp.subtitle,
+        ogImage: cp.seo?.ogImage || cp.heroImage || '',
+        ogTitle: cp.seo?.ogTitle,
+        ogDescription: cp.seo?.ogDescription,
+        noIndex: cp.seo?.noIndex,
+      });
+    });
+
     return items;
-  }, [packages, sitePageList, destinationList, guides, customPages]);
+  }, [packages, sitePageList, destinationList, guides, customPages, cityPages]);
 
   // Calculate SEO Health Score helper
   const getItemScore = (item: UnifiedSeoItem) => {
@@ -235,6 +260,7 @@ export const SEOManager: React.FC = () => {
       if (activeSection === 'tour-types' && !(item.path?.startsWith('/tour-type/') || item.id.startsWith('tour-type-'))) return false;
       if (activeSection === 'site-pages' && (item.itemType !== 'page' || item.path?.startsWith('/tour-type/') || item.id.startsWith('tour-type-'))) return false;
       if (activeSection === 'destinations' && item.itemType !== 'destination') return false;
+      if (activeSection === 'city-pages' && item.itemType !== 'city-page') return false;
       if (activeSection === 'guides' && item.itemType !== 'guide') return false;
       if (activeSection === 'custom-pages' && item.itemType !== 'custom-page') return false;
 
@@ -374,7 +400,7 @@ export const SEOManager: React.FC = () => {
           },
         });
       }
-    } else if (updated.itemType === 'custom-page') {
+      } else if (updated.itemType === 'custom-page') {
       const existing = customPages.find((p) => p.id === updated.id);
       if (existing) {
         updateCustomPage({
@@ -388,6 +414,26 @@ export const SEOManager: React.FC = () => {
             ogTitle: updated.ogTitle || undefined,
             ogDescription: updated.ogDescription || undefined,
           },
+        });
+      }
+    } else if (updated.itemType === 'city-page') {
+      const existing = cityPages.find((p) => p.id === updated.id);
+      if (existing) {
+        updateCityPage({
+          ...existing,
+          heroImage: updated.ogImage || existing.heroImage,
+          seo: {
+            ...existing.seo,
+            focusKeyword: updated.focusKeyword || existing.seo?.focusKeyword || '',
+            metaTitle: updated.metaTitle || existing.seo?.metaTitle || '',
+            metaDescription: updated.metaDescription || existing.seo?.metaDescription || '',
+            ogImage: updated.ogImage || undefined,
+            ogTitle: updated.ogTitle || undefined,
+            ogDescription: updated.ogDescription || undefined,
+            canonicalUrl: updated.canonicalUrl || existing.seo?.canonicalUrl,
+            noIndex: updated.noIndex,
+          },
+          updatedAt: new Date().toISOString(),
         });
       }
     }
@@ -585,6 +631,25 @@ export const SEOManager: React.FC = () => {
               }`}
             >
               {destinationList.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('city-pages')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black transition whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeSection === 'city-pages'
+                ? 'bg-stone-900 text-white shadow-xs'
+                : 'bg-stone-100 text-stone-600 hover:bg-stone-200/80'
+            }`}
+          >
+            City SEO Pages
+            <span
+              className={`px-1.5 py-0.2 rounded-md text-[10px] ${
+                activeSection === 'city-pages' ? 'bg-stone-800 text-stone-300' : 'bg-stone-200 text-stone-600'
+              }`}
+            >
+              {cityPages.length}
             </span>
           </button>
 

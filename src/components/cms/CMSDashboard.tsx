@@ -16,6 +16,7 @@ import { StaffRoleSwitcher } from './StaffRoleSwitcher';
 import { DestinationsManager } from './DestinationsManager';
 import { TemplesManager } from './TemplesManager';
 import { CustomPagesManager } from './CustomPagesManager';
+import { CitySeoPagesManager } from './CitySeoPagesManager';
 import { MediaR2StorageManager } from './MediaR2StorageManager';
 import { PushNotificationsManager } from './PushNotificationsManager';
 import { UsersManager } from './UsersManager';
@@ -105,6 +106,7 @@ export const CMSDashboard: React.FC = () => {
     blogPosts,
     blogCategories,
     customPages,
+    cityPages,
     mediaAssets,
     temples,
     addGuide,
@@ -131,6 +133,7 @@ export const CMSDashboard: React.FC = () => {
     | 'destinations'
     | 'temples'
     | 'pages'
+    | 'city-pages'
     | 'media'
     | 'push-notifications'
     | 'inquiries'
@@ -209,6 +212,7 @@ export const CMSDashboard: React.FC = () => {
       case 'destinations':
       case 'temples':
       case 'pages':
+      case 'city-pages':
       case 'media':
       case 'users':
       case 'faqs':
@@ -495,6 +499,15 @@ export const CMSDashboard: React.FC = () => {
       count: customPages.length,
       workspace: 'content',
       show: canAccess('pages'),
+    },
+    {
+      id: 'city-pages',
+      label: 'City SEO Pages',
+      desc: 'Bulk city landing pages & India city SEO',
+      icon: MapPin,
+      count: cityPages.length,
+      workspace: 'content',
+      show: canAccess('city-pages'),
     },
     {
       id: 'seo',
@@ -1214,6 +1227,9 @@ export const CMSDashboard: React.FC = () => {
 
         {/* TAB 4: CUSTOM PAGES CMS */}
         {activeCmsTab === 'pages' && canAccess('pages') && !isTabLoading && <CustomPagesManager />}
+
+        {/* TAB 4.5: BULK CITY LANDING PAGES & CITY SEO STUDIO */}
+        {activeCmsTab === 'city-pages' && canAccess('city-pages') && !isTabLoading && <CitySeoPagesManager />}
 
         {/* TAB 5: CLOUDFLARE R2 & D1 MEDIA STUDIO */}
         {activeCmsTab === 'media' && canAccess('media') && !isTabLoading && <MediaR2StorageManager />}

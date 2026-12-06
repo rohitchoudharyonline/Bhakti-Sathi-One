@@ -1595,9 +1595,16 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
       const nameLines = tempD.splitTextToSize(clean(hotel.name), nameMaxWCalc);
 
       const locText = getHotelLocation(hotel, pkg);
+      const stayLabel =
+        hotel.assignedNights && hotel.assignedNights.length > 0
+          ? formatAssignedNightsLabel(hotel.assignedNights, hotel.nights)
+          : `${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'}`;
+      const propType =
+        hotel.propertyType || detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
       const hotelBullets = [
         ...(hotel.alternativeHotel ? [`Alternative: ${clean(hotel.alternativeHotel)}`] : []),
-        `Location & Stay: ${locText} (${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'})`,
+        `Location & Stay: ${locText} (${stayLabel})`,
+        ...(propType === 'houseboat' ? ['Property Type: Houseboat'] : []),
         `Room Type: ${clean(hotel.roomType || selectedTierObj?.roomType || 'Deluxe Room')}`,
         `Meal Plan: ${clean(hotel.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
       ];
@@ -1870,9 +1877,9 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
   });
   y += detailsCardH + 24;
 
-  // Verified Accommodation & Stays
+  // Verified Accommodation
   if (activeHotels.length > 0) {
-    y = drawSecHeader(d, 'Accommodation & Stays', y);
+    y = drawSecHeader(d, 'Accommodation', y);
     for (const hotel of activeHotels) {
       d.setFont('helvetica','bold');
       d.setFontSize(12.5);
@@ -1881,9 +1888,16 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
       const nameLines = d.splitTextToSize(clean(hotel.name), nameMaxW);
 
       const locText = getHotelLocation(hotel, pkg);
+      const stayLabel =
+        hotel.assignedNights && hotel.assignedNights.length > 0
+          ? formatAssignedNightsLabel(hotel.assignedNights, hotel.nights)
+          : `${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'}`;
+      const propType =
+        hotel.propertyType || detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
       const hotelBullets = [
         ...(hotel.alternativeHotel ? [`Alternative: ${clean(hotel.alternativeHotel)}`] : []),
-        `Location & Stay: ${locText} (${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'})`,
+        `Location & Stay: ${locText} (${stayLabel})`,
+        ...(propType === 'houseboat' ? ['Property Type: Houseboat'] : []),
         `Room Type: ${clean(hotel.roomType || selectedTierObj?.roomType || 'Deluxe Room')}`,
         `Meal Plan: ${clean(hotel.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
       ];

@@ -7,6 +7,7 @@ import { Footer } from './Footer';
 import { getPackageGalleryPhotos } from '../../data/tourReviewsData';
 import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver';
 import {
+  formatAssignedNightsLabel,
   formatHotelCategoryLabel,
   getHotelsForTier,
   getPackageAvailableTiers,
@@ -20,6 +21,7 @@ import {
   CheckCircle2,
   XCircle,
   Building,
+  Ship,
   Users,
   Calendar,
   ShieldCheck,
@@ -810,17 +812,30 @@ export const PackageDetailsView: React.FC<PackageDetailsViewProps> = ({ pkg, onB
                               </div>
                               <span className="shrink-0 bg-stone-100 text-stone-800 font-extrabold text-[11px] sm:text-xs px-2.5 py-0.5 rounded-full border border-stone-200 flex items-center gap-1">
                                 <Calendar className="w-3 h-3 text-[#9b0000]" />
-                                <span>{hotel.nights} {hotel.nights > 1 ? 'Nights' : 'Night'} Stay</span>
+                                <span>
+                                  {hotel.assignedNights && hotel.assignedNights.length > 0
+                                    ? formatAssignedNightsLabel(hotel.assignedNights, hotel.nights)
+                                    : `${hotel.nights} ${hotel.nights > 1 ? 'Nights' : 'Night'} Stay`}
+                                </span>
                               </span>
                             </div>
 
                             <div className="flex items-start gap-2 pt-2">
-                              <Building className="w-4 h-4 text-[#9b0000] shrink-0 mt-0.5" />
+                              {hotel.propertyType === 'houseboat' ? (
+                                <Ship className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                              ) : (
+                                <Building className="w-4 h-4 text-[#9b0000] shrink-0 mt-0.5" />
+                              )}
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <h4 className="text-sm sm:text-base font-extrabold text-stone-900 leading-snug">
                                     {hotel.name} {hotel.name.toLowerCase().includes('or similar') ? '' : '/ or similar'}
                                   </h4>
+                                  {hotel.propertyType === 'houseboat' && (
+                                    <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-black uppercase">
+                                      Houseboat
+                                    </span>
+                                  )}
                                   {hotelCategoryBadge && (
                                     <span className="px-2 py-0.5 rounded bg-[#FDF2F2] text-[#9b0000] border border-[#F5C2C2] text-[10px] font-black uppercase">
                                       {hotelCategoryBadge}

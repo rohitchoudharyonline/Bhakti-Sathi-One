@@ -167,7 +167,7 @@ export default {
             .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
           const registryIds = [
             'registry-packages', 'registry-deleted-packages', 'registry-destinations',
-            'registry-guides-v2', 'registry-custom-pages-v2'
+            'registry-guides-v2', 'registry-custom-pages-v2', 'registry-city-pages-v1'
           ];
           const placeholders = registryIds.map(() => '?').join(',');
           const rows = env.DB ? ((await env.DB.prepare(
@@ -227,6 +227,13 @@ export default {
             const slug = String(page?.slug || '').trim();
             if (!slug || page?.status !== 'published') continue;
             add(`/page/${encodeURIComponent(slug)}`, 'monthly', '0.7', page?.updatedAt || page?.updated_at || today);
+          }
+
+          const cityPages = byId.get('registry-city-pages-v1');
+          if (Array.isArray(cityPages)) for (const cp of cityPages) {
+            const slug = String(cp?.slug || '').trim().replace(/^\/+|\/+$/g, '');
+            if (!slug || cp?.status !== 'published') continue;
+            add(`/${encodeURIComponent(slug)}`, 'weekly', '0.8', cp?.updatedAt || cp?.updated_at || today);
           }
 
           const body = [
@@ -1298,6 +1305,7 @@ ${command}`;
         'registry-guides-v2',
         'registry-blog-posts-v2',
         'registry-custom-pages-v2',
+        'registry-city-pages-v1',
       ];
       const placeholders = registryIds.map(() => '?').join(',');
       const rows = (
@@ -1330,6 +1338,7 @@ ${command}`;
       const guides = Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : [];
       const blogPosts = Array.isArray(byId.get('registry-blog-posts-v2')) ? byId.get('registry-blog-posts-v2') : [];
       const customPages = Array.isArray(byId.get('registry-custom-pages-v2')) ? byId.get('registry-custom-pages-v2') : [];
+      const cityPages = Array.isArray(byId.get('registry-city-pages-v1')) ? byId.get('registry-city-pages-v1') : [];
 
       const slugifyTitle = (s: unknown) =>
         String(s ?? '')
@@ -1361,6 +1370,7 @@ ${command}`;
       let matchedGuide: any = null;
       let matchedPost: any = null;
       let matchedPage: any = null;
+      let matchedCityPage: any = null;
       let routeSeg = '';
 
       if (normPath.startsWith('/tours/')) {
@@ -1411,6 +1421,18 @@ ${command}`;
               (String(p?.slug || '').toLowerCase() === routeSeg || String(p?.id || '').toLowerCase() === routeSeg)
           );
         }
+      } else if (normPath !== '/') {
+        const cleanRoot = decodeURIComponent(normPath.replace(/^\/+|\/+$/g, ''));
+        const citySeg = cleanRoot.startsWith('tours-from/')
+          ? cleanRoot.slice('tours-from/'.length).replace(/\/+/g, '-tour-packages-from-')
+          : cleanRoot.startsWith('city/')
+            ? cleanRoot.slice('city/'.length)
+            : cleanRoot;
+        matchedCityPage = cityPages.find(
+          (cp: any) =>
+            cp?.status === 'published' &&
+            (String(cp?.slug || '').toLowerCase() === citySeg || String(cp?.slug || '').toLowerCase() === cleanRoot)
+        );
       }
 
       if (matchedPkg) {
@@ -1591,6 +1613,70 @@ ${command}`;
             description,
             url: canonicalUrl,
             ...(ogImage ? { primaryImageOfPage: ogImage, image: [ogImage] } : {}),
+          },
+        };
+      }
+
+      if (matchedCityPage) {
+        const cpSlug = String(matchedCityPage.slug || '').replace(/^\/+|\/+$/g, '');
+        const title = text(matchedCityPage.seo?.metaTitle || `${matchedCityPage.title} | Holidays Hunt`, 160);
+        const description = text(matchedCityPage.seo?.metaDescription || matchedCityPage.subtitle || matchedCityPage.introContent, 300);
+        const keywords = text(
+          [matchedCityPage.seo?.focusKeyword, matchedCityPage.seo?.secondaryKeywords].filter(Boolean).join(', '),
+          400
+        );
+        const ogTitle = text(matchedCityPage.seo?.ogTitle || title, 160);
+        const ogDescription = text(matchedCityPage.seo?.ogDescription || description, 300);
+        const canonicalUrl = text(matchedCityPage.seo?.canonicalUrl, 500) || `${origin}/${encodeURIComponent(cpSlug)}`;
+        const ogImage = toPublicWorkerImageUrl(matchedCityPage.seo?.ogImage || matchedCityPage.heroImage, origin);
+        const breadcrumbItems: any[] = [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+        ];
+        if (matchedCityPage.destinationSlug && matchedCityPage.destinationName) {
+          breadcrumbItems.push({
+            '@type': 'ListItem',
+            position: 2,
+            name: `${matchedCityPage.destinationName} Tour Packages`,
+            item: `${origin}/destination/${encodeURIComponent(matchedCityPage.destinationSlug)}`,
+          });
+          breadcrumbItems.push({ '@type': 'ListItem', position: 3, name: matchedCityPage.title, item: canonicalUrl });
+        } else {
+          breadcrumbItems.push({ '@type': 'ListItem', position: 2, name: matchedCityPage.title, item: canonicalUrl });
+        }
+        const graphNodes: any[] = [
+          { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems },
+          {
+            '@type': 'TouristTrip',
+            name: matchedCityPage.title,
+            description,
+            url: canonicalUrl,
+            ...(ogImage ? { image: [ogImage] } : {}),
+            provider: { '@type': 'TravelAgency', name: 'Holidays Hunt', url: origin },
+          },
+        ];
+        if (Array.isArray(matchedCityPage.faqs) && matchedCityPage.faqs.length > 0) {
+          graphNodes.push({
+            '@type': 'FAQPage',
+            mainEntity: matchedCityPage.faqs.map((faq: any) => ({
+              '@type': 'Question',
+              name: faq.question,
+              acceptedAnswer: { '@type': 'Answer', text: faq.answer },
+            })),
+          });
+        }
+        return {
+          title,
+          description,
+          keywords,
+          ogTitle,
+          ogDescription,
+          ogImage: ogImage || undefined,
+          ogType: 'website',
+          canonicalUrl,
+          robots: matchedCityPage.seo?.noIndex ? 'noindex, follow' : undefined,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@graph': graphNodes,
           },
         };
       }

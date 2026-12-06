@@ -12,7 +12,7 @@ import {
   TravelerUserProfile,
   CoTraveler,
 } from '../types/tour';
-import { BlogPost, BlogCategory, CustomPage, MediaAsset, CloudStorageSettings, RegisteredTravelerUser, PageSeoConfig } from '../types/cms';
+import { BlogPost, BlogCategory, CustomPage, CityLandingPage, MediaAsset, CloudStorageSettings, RegisteredTravelerUser, PageSeoConfig } from '../types/cms';
 import { PushNotification, PushSubscriber, PushSettings } from '../types/pushNotification';
 import { DEFAULT_PACKAGES, DEFAULT_AGENCY_SETTINGS } from '../data/defaultPackages';
 import {
@@ -88,6 +88,7 @@ interface TourContextType {
   
   // Custom Pages
   activeCustomPageSlug: string | null;
+  activeCityPageSlug: string | null;
   activeInfoPage: string | null;
   setActiveInfoPage: (slug: string | null) => void;
   navigateToInfoPage: (slug: string | null) => void;
@@ -109,6 +110,7 @@ interface TourContextType {
   navigateToGuideDetail: (slug: string) => void;
   navigateToAdmin: () => void;
   navigateToCustomPage: (slug: string) => void;
+  navigateToCityPage: (slug: string) => void;
   navigateToDestinationsExplorer: () => void;
   
   wishlistIds: string[];
@@ -190,6 +192,14 @@ interface TourContextType {
   addCustomPage: (newPage: Omit<CustomPage, 'id' | 'createdAt' | 'updatedAt'>) => string;
   updateCustomPage: (updatedPage: CustomPage) => void;
   deleteCustomPage: (id: string) => void;
+
+  // Programmatic City SEO Landing Pages (Bulk & Individual CRUD)
+  cityPages: CityLandingPage[];
+  upsertCityPagesBulk: (pages: CityLandingPage[], options?: { overwriteExisting?: boolean }) => { added: number; updated: number; skipped: number };
+  updateCityPage: (updatedPage: CityLandingPage) => void;
+  updateCityPagesBulk: (ids: string[], patchFn: (page: CityLandingPage) => CityLandingPage) => void;
+  deleteCityPage: (id: string) => void;
+  deleteCityPagesBulk: (ids: string[]) => void;
 
   // Website Pages SEO (All Core Site Pages)
   pageSeoConfigs: Record<string, PageSeoConfig>;
@@ -291,6 +301,7 @@ const STORAGE_KEYS = {
   GUIDES: 'hh_guide_articles_v2',
   GUIDE_CATEGORIES: 'hh_guide_categories_v2',
   CUSTOM_PAGES: 'hh_custom_pages_v2',
+  CITY_PAGES: 'hh_city_landing_pages_v1',
   PAGE_SEO_CONFIGS: 'hh_page_seo_configs_v1',
   MEDIA_ASSETS: 'hh_media_assets_v2',
   CLOUD_STORAGE_CONFIG: 'hh_cloud_storage_config_v2',
@@ -628,6 +639,20 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
     return DEFAULT_CUSTOM_PAGES.filter(p => !deletedIds.includes(p.id));
   });
+
+  // 4.5. Programmatic City SEO Landing Pages
+  const [cityPages, setCityPages] = useState<CityLandingPage[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const cityPagesRef = useRef<CityLandingPage[]>(cityPages);
+  cityPagesRef.current = cityPages;
 
   // Helper to migrate legacy domain to holidayshunt.com
   const sanitizePageSeoConfigs = (input: Record<string, PageSeoConfig>): Record<string, PageSeoConfig> => {
@@ -1050,6 +1075,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isGuidesHubOpen, setIsGuidesHubOpen] = useState<boolean>(false);
   const [activeGuideSlug, setActiveGuideSlug] = useState<string | null>(null);
   const [activeCustomPageSlug, setActiveCustomPageSlug] = useState<string | null>(null);
+  const [activeCityPageSlug, setActiveCityPageSlug] = useState<string | null>(null);
   const [activeInfoPage, setActiveInfoPageRaw] = useState<string | null>(null);
   const [isJapCounterOpen, setIsJapCounterOpen] = useState<boolean>(false);
 
@@ -1360,6 +1386,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsBlogHubOpen(false);
     setActiveBlogSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setActiveInfoPageRaw(null);
     setIsTravelerAuthModalOpen(false); // close modal if open
     if (typeof window !== 'undefined' && window.history.pushState) {
@@ -1378,6 +1405,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsBlogHubOpen(false);
     setActiveBlogSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
       if (slug) {
@@ -1610,6 +1638,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsBlogHubOpen(false);
         setActiveBlogSlug(null);
         setActiveCustomPageSlug(null);
+        setActiveCityPageSlug(null);
         _setSelectedPackageId(null);
         _setSelectedDestinationSlug(null);
         return;
@@ -1837,21 +1866,54 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsToursDirectoryOpen(false);
           setIsBlogHubOpen(false);
           setActiveBlogSlug(null);
+          setActiveCityPageSlug(null);
         }
       } else {
-        setActiveView('traveler');
-        _setSelectedPackageId(null);
-        _setSelectedDestinationSlug(null);
-        setIsDestinationsExplorerOpen(false);
-        setIsToursDirectoryOpen(false);
-        setIsBlogHubOpen(false);
-        setActiveBlogSlug(null);
-        setIsGuidesHubOpen(false);
-        setActiveGuideSlug(null);
-        setActiveCustomPageSlug(null);
-        setActiveInfoPageRaw(null);
-        setIsJapCounterOpen(false);
-        setIsTravelerProfileOpen(false);
+        const trimmedSeg = path.replace(/^\/+|\/+$/g, '');
+        const cleanSeg = trimmedSeg.startsWith('tours-from/')
+          ? trimmedSeg.slice('tours-from/'.length).replace(/\/+/g, '-tour-packages-from-')
+          : trimmedSeg.startsWith('city/')
+            ? trimmedSeg.slice('city/'.length)
+            : trimmedSeg;
+        const matchedCityPage = cityPagesRef.current.find(
+          (cp) => cp.slug.toLowerCase() === cleanSeg || cp.slug.toLowerCase() === trimmedSeg
+        );
+        const looksLikeCityLandingPath =
+          Boolean(matchedCityPage) ||
+          trimmedSeg.startsWith('tours-from/') ||
+          /^(tour-packages-from-|.+?-tour-(?:packages-)?from-)[a-z0-9-]+$/i.test(cleanSeg);
+
+        if (looksLikeCityLandingPath && cleanSeg) {
+          setActiveView('traveler');
+          setActiveCityPageSlug(matchedCityPage ? matchedCityPage.slug : cleanSeg);
+          _setSelectedPackageId(null);
+          _setSelectedDestinationSlug(null);
+          setIsDestinationsExplorerOpen(false);
+          setIsToursDirectoryOpen(false);
+          setIsBlogHubOpen(false);
+          setActiveBlogSlug(null);
+          setIsGuidesHubOpen(false);
+          setActiveGuideSlug(null);
+          setActiveCustomPageSlug(null);
+          setActiveInfoPageRaw(null);
+          setIsJapCounterOpen(false);
+          setIsTravelerProfileOpen(false);
+        } else {
+          setActiveView('traveler');
+          _setSelectedPackageId(null);
+          _setSelectedDestinationSlug(null);
+          setIsDestinationsExplorerOpen(false);
+          setIsToursDirectoryOpen(false);
+          setIsBlogHubOpen(false);
+          setActiveBlogSlug(null);
+          setIsGuidesHubOpen(false);
+          setActiveGuideSlug(null);
+          setActiveCustomPageSlug(null);
+          setActiveCityPageSlug(null);
+          setActiveInfoPageRaw(null);
+          setIsJapCounterOpen(false);
+          setIsTravelerProfileOpen(false);
+        }
       }
     };
 
@@ -1917,6 +1979,12 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(STORAGE_KEYS.CUSTOM_PAGES, JSON.stringify(customPages));
     } catch {}
   }, [customPages]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CITY_PAGES, JSON.stringify(cityPages));
+    } catch {}
+  }, [cityPages]);
 
   useEffect(() => {
     try {
@@ -2076,6 +2144,9 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const deletedPageIds = getDeletedItems('hh_deleted_custom_page_ids');
           const parsed = JSON.parse(e.newValue);
           if (Array.isArray(parsed)) setCustomPages(parsed.filter((p: CustomPage) => !deletedPageIds.includes(p.id)));
+        } else if (e.key === STORAGE_KEYS.CITY_PAGES && e.newValue) {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) setCityPages(parsed);
         } else if (e.key === STORAGE_KEYS.PAGE_SEO_CONFIGS && e.newValue) {
           const parsed = JSON.parse(e.newValue);
           if (parsed && typeof parsed === 'object') setPageSeoConfigs(sanitizePageSeoConfigs(parsed));
@@ -2198,6 +2269,11 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const parsed = JSON.parse(cp);
           if (Array.isArray(parsed)) setCustomPages(parsed.filter((item: CustomPage) => !deletedPageIds.includes(item.id)));
         }
+        const cityPagesRaw = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
+        if (cityPagesRaw) {
+          const parsed = JSON.parse(cityPagesRaw);
+          if (Array.isArray(parsed)) setCityPages(parsed);
+        }
         const s = localStorage.getItem(STORAGE_KEYS.PAGE_SEO_CONFIGS);
         if (s) {
           const parsed = JSON.parse(s);
@@ -2302,6 +2378,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setActiveInfoPage(null);
     setIsJapCounterOpen(false);
     setIsTravelerProfileOpen(false);
@@ -2322,6 +2399,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsJapCounterOpen(false);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
@@ -2345,6 +2423,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsJapCounterOpen(false);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
@@ -2368,6 +2447,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setActiveInfoPageRaw(null);
     setIsJapCounterOpen(false);
     setIsTravelerProfileOpen(false);
@@ -2403,6 +2483,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
       window.history.pushState({}, '', `/tours/${destinationSlug}`);
@@ -2429,6 +2510,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSelectedDestinationSlug(null);
     setIsDestinationsExplorerOpen(false);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
       window.history.pushState({}, '', '/guides');
@@ -2447,6 +2529,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSelectedDestinationSlug(null);
     setIsDestinationsExplorerOpen(false);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
       window.history.pushState({}, '', `/guides/${slug}`);
@@ -2457,6 +2540,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const navigateToCustomPage = (slug: string) => {
     setActiveView('traveler');
     setActiveCustomPageSlug(slug);
+    setActiveCityPageSlug(null);
     setIsBlogHubOpen(false);
     setActiveBlogSlug(null);
     setIsGuidesHubOpen(false);
@@ -2468,6 +2552,28 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
       window.history.pushState({}, '', `/page/${slug}`);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToCityPage = (slug: string) => {
+    const cleanSlug = String(slug || '').replace(/^\/+|\/+$/g, '');
+    setActiveView('traveler');
+    setActiveCityPageSlug(cleanSlug);
+    setActiveCustomPageSlug(null);
+    setActiveInfoPageRaw(null);
+    setIsBlogHubOpen(false);
+    setActiveBlogSlug(null);
+    setIsGuidesHubOpen(false);
+    setActiveGuideSlug(null);
+    setIsToursDirectoryOpen(false);
+    _setSelectedPackageId(null);
+    _setSelectedDestinationSlug(null);
+    setIsDestinationsExplorerOpen(false);
+    setIsJapCounterOpen(false);
+    setIsTravelerProfileOpen(false);
+    if (typeof window !== 'undefined' && window.history.pushState) {
+      window.history.pushState({}, '', `/${cleanSlug}`);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -2484,6 +2590,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setActiveInfoPageRaw(null);
     setIsTravelerProfileOpen(false);
     if (typeof window !== 'undefined' && window.history.pushState) {
@@ -2501,6 +2608,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     setSelectedPackageId(null);
     setSelectedDestinationSlug(null);
     setIsTravelerProfileOpen(false);
@@ -2519,6 +2627,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsGuidesHubOpen(false);
     setActiveGuideSlug(null);
     setActiveCustomPageSlug(null);
+    setActiveCityPageSlug(null);
     _setSelectedPackageId(null);
     _setSelectedDestinationSlug(null);
     setIsTravelerProfileOpen(false);
@@ -2546,10 +2655,10 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isWishlisted = (id: string) => wishlistIds.includes(id);
 
   useEffect(() => {
-    if (selectedPackageId || selectedDestinationSlug || isDestinationsExplorerOpen || isToursDirectoryOpen || isBlogHubOpen || activeBlogSlug || activeCustomPageSlug || activeInfoPage || isJapCounterOpen) {
+    if (selectedPackageId || selectedDestinationSlug || isDestinationsExplorerOpen || isToursDirectoryOpen || isBlogHubOpen || activeBlogSlug || activeCustomPageSlug || activeCityPageSlug || activeInfoPage || isJapCounterOpen) {
       setIsTravelerProfileOpen(false);
     }
-  }, [selectedPackageId, selectedDestinationSlug, isDestinationsExplorerOpen, isToursDirectoryOpen, isBlogHubOpen, activeBlogSlug, activeCustomPageSlug, activeInfoPage, isJapCounterOpen]);
+  }, [selectedPackageId, selectedDestinationSlug, isDestinationsExplorerOpen, isToursDirectoryOpen, isBlogHubOpen, activeBlogSlug, activeCustomPageSlug, activeCityPageSlug, activeInfoPage, isJapCounterOpen]);
 
   // Packages Operations
   const addPackage = (newPkg: Omit<TourPackage, 'id' | 'createdAt'>): string => {
@@ -3184,6 +3293,113 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const next = prev.filter((p) => p.id !== id);
       try {
         localStorage.setItem(STORAGE_KEYS.CUSTOM_PAGES, JSON.stringify(next));
+        void syncRegistryToServer(STORAGE_KEYS.CUSTOM_PAGES, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Programmatic City SEO Landing Pages Operations (Bulk & Individual)
+  const upsertCityPagesBulk = (
+    incomingPages: CityLandingPage[],
+    options: { overwriteExisting?: boolean } = {}
+  ) => {
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const overwrite = options.overwriteExisting ?? true;
+
+    setCityPages((prev) => {
+      const bySlug = new Map<string, CityLandingPage>();
+      for (const existing of prev) {
+        bySlug.set(existing.slug.toLowerCase(), existing);
+      }
+
+      for (const item of incomingPages) {
+        const key = item.slug.toLowerCase();
+        const existing = bySlug.get(key);
+        if (existing) {
+          if (overwrite) {
+            bySlug.set(key, {
+              ...item,
+              id: existing.id,
+              createdAt: existing.createdAt || item.createdAt,
+              updatedAt: new Date().toISOString(),
+            });
+            updated += 1;
+          } else {
+            skipped += 1;
+          }
+        } else {
+          bySlug.set(key, item);
+          added += 1;
+        }
+      }
+
+      const next = Array.from(bySlug.values());
+      try {
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
+      } catch {}
+      return next;
+    });
+
+    return { added, updated, skipped };
+  };
+
+  const updateCityPage = (updatedPage: CityLandingPage) => {
+    setCityPages((prev) => {
+      const next = prev.map((p) =>
+        p.id === updatedPage.id || p.slug === updatedPage.slug
+          ? { ...updatedPage, updatedAt: new Date().toISOString() }
+          : p
+      );
+      try {
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
+      } catch {}
+      return next;
+    });
+  };
+
+  const updateCityPagesBulk = (ids: string[], patchFn: (page: CityLandingPage) => CityLandingPage) => {
+    const idSet = new Set(ids);
+    const now = new Date().toISOString();
+    setCityPages((prev) => {
+      const next = prev.map((p) =>
+        idSet.has(p.id) ? { ...patchFn(p), updatedAt: now } : p
+      );
+      try {
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
+      } catch {}
+      return next;
+    });
+  };
+
+  const deleteCityPage = (id: string) => {
+    setCityPages((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      try {
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
+      } catch {}
+      return next;
+    });
+  };
+
+  const deleteCityPagesBulk = (ids: string[]) => {
+    const idSet = new Set(ids);
+    setCityPages((prev) => {
+      const next = prev.filter((p) => !idSet.has(p.id));
+      try {
+        const serialized = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
       } catch {}
       return next;
     });
@@ -3736,6 +3952,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isBlogHubOpen,
         activeBlogSlug,
         activeCustomPageSlug,
+        activeCityPageSlug,
         activeInfoPage,
         setActiveInfoPage,
         navigateToInfoPage,
@@ -3757,6 +3974,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activeGuideSlug,
         setActiveGuideSlug,
         navigateToCustomPage,
+        navigateToCityPage,
         navigateToDestinationsExplorer,
         wishlistIds,
         toggleWishlist,
@@ -3808,6 +4026,12 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addCustomPage,
         updateCustomPage,
         deleteCustomPage,
+        cityPages,
+        upsertCityPagesBulk,
+        updateCityPage,
+        updateCityPagesBulk,
+        deleteCityPage,
+        deleteCityPagesBulk,
         pageSeoConfigs,
         updatePageSeoConfig,
         deletePageSeoConfig,

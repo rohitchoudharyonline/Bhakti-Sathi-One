@@ -28,7 +28,7 @@ import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver
 
 export interface UnifiedSeoItem {
   id: string;
-  itemType: 'tour' | 'page' | 'destination' | 'guide' | 'custom-page';
+  itemType: 'tour' | 'page' | 'destination' | 'guide' | 'custom-page' | 'city-page';
   name: string;
   slug?: string;
   path?: string;

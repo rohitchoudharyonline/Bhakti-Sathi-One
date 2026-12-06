@@ -19,6 +19,7 @@ const TravelBlogHub = lazy(() => import('./components/traveler/TravelBlogHub').t
 const BlogPostDetailView = lazy(() => import('./components/traveler/BlogPostDetailView').then((m) => ({ default: m.BlogPostDetailView })));
 const AllToursDirectory = lazy(() => import('./components/traveler/AllToursDirectory').then((m) => ({ default: m.AllToursDirectory })));
 const CustomPageDetailView = lazy(() => import('./components/traveler/CustomPageDetailView').then((m) => ({ default: m.CustomPageDetailView })));
+const CityLandingPageView = lazy(() => import('./components/traveler/CityLandingPageView').then((m) => ({ default: m.CityLandingPageView })));
 const InfoPageView = lazy(() => import('./components/traveler/InfoPageView').then((m) => ({ default: m.InfoPageView })));
 const TravelerProfilePage = lazy(() => import('./components/traveler/TravelerProfilePage').then((m) => ({ default: m.TravelerProfilePage })));
 import { TravelerAuthModal } from './components/traveler/TravelerAuthModal';
@@ -89,6 +90,7 @@ const MainAppContent: React.FC = () => {
     isGuidesHubOpen,
     activeGuideSlug,
     activeCustomPageSlug,
+    activeCityPageSlug,
     activeInfoPage,
     setActiveInfoPage,
     isTravelerProfileOpen,
@@ -145,7 +147,7 @@ const MainAppContent: React.FC = () => {
       <div className="w-full min-h-screen bg-stone-50 text-stone-900 flex flex-col selection:bg-stone-900 selection:text-white">
         <ErrorBoundary fallbackTitle="Travel Experience Loading" fallbackMessage="There was a temporary issue loading this Holidays Hunt travel experience. Please reload to refresh the latest destinations and tour details.">
           <Suspense fallback={<RouteFallback />}>
-            {showCms ? <EnhancedERP /> : showTravelerGoogleAuth ? <TravelerGoogleAuthPage /> : isSitemapOpen ? <SitemapPage /> : isTravelerProfileOpen ? <TravelerProfilePage /> : activeGuideSlug ? <GuideDetailView slug={activeGuideSlug} /> : isGuidesHubOpen ? <PublicGuidesHub /> : activeBlogSlug ? <BlogPostDetailView slug={activeBlogSlug} /> : isBlogHubOpen ? <TravelBlogHub /> : isToursDirectoryOpen ? <AllToursDirectory initialDestinationSlug={selectedToursDestination || undefined} /> : activeCustomPageSlug ? <CustomPageDetailView slug={activeCustomPageSlug} /> : activeInfoPage ? <InfoPageView pageSlug={activeInfoPage} onBack={() => setActiveInfoPage(null)} /> : selectedPackageId ? <EnhancedTourExperience /> : selectedDestinationSlug ? <DestinationPage /> : isDestinationsExplorerOpen ? <AllDestinationsExplorer /> : <LuxuryHomepage />}
+            {showCms ? <EnhancedERP /> : showTravelerGoogleAuth ? <TravelerGoogleAuthPage /> : isSitemapOpen ? <SitemapPage /> : isTravelerProfileOpen ? <TravelerProfilePage /> : activeGuideSlug ? <GuideDetailView slug={activeGuideSlug} /> : isGuidesHubOpen ? <PublicGuidesHub /> : activeBlogSlug ? <BlogPostDetailView slug={activeBlogSlug} /> : isBlogHubOpen ? <TravelBlogHub /> : isToursDirectoryOpen ? <AllToursDirectory initialDestinationSlug={selectedToursDestination || undefined} /> : activeCustomPageSlug ? <CustomPageDetailView slug={activeCustomPageSlug} /> : activeCityPageSlug ? <CityLandingPageView slug={activeCityPageSlug} /> : activeInfoPage ? <InfoPageView pageSlug={activeInfoPage} onBack={() => setActiveInfoPage(null)} /> : selectedPackageId ? <EnhancedTourExperience /> : selectedDestinationSlug ? <DestinationPage /> : isDestinationsExplorerOpen ? <AllDestinationsExplorer /> : <LuxuryHomepage />}
           </Suspense>
         </ErrorBoundary>
         {activeView === 'traveler' && !showTravelerGoogleAuth && !isSitemapOpen && <FloatingSupportWidget />}
