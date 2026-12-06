@@ -120,14 +120,23 @@ export const DestinationPage: React.FC = () => {
     if (!cityPages || cityPages.length === 0) return [];
     const targetSlug = (destinationMeta?.slug || normalizedCurrentSlug).toLowerCase();
     const targetName = (destinationMeta?.name || '').toLowerCase();
+    const aliasGroup = new Set<string>([targetSlug, normalizedCurrentSlug]);
+    if (targetSlug.includes('kashmir') || targetName.includes('kashmir')) {
+      aliasGroup.add('kashmir');
+      aliasGroup.add('jammu-kashmir');
+      aliasGroup.add('jammu-and-kashmir');
+    }
+    if (targetSlug.includes('himachal') || targetName.includes('himachal')) {
+      aliasGroup.add('himachal');
+      aliasGroup.add('himachal-pradesh');
+    }
     return cityPages.filter((cp) => {
-      if (cp.status !== 'published') return false;
+      if (String(cp.status || '').toLowerCase() !== 'published') return false;
       const cpDest = (cp.destinationSlug || '').toLowerCase();
       const cpDestName = (cp.destinationName || '').toLowerCase();
       return (
-        cpDest === targetSlug ||
-        cpDest === normalizedCurrentSlug ||
-        (targetName && cpDestName && targetName.includes(cpDestName))
+        aliasGroup.has(cpDest) ||
+        (targetName && cpDestName && (targetName.includes(cpDestName) || cpDestName.includes(targetName)))
       );
     });
   }, [cityPages, destinationMeta, normalizedCurrentSlug]);
@@ -1210,14 +1219,19 @@ export const DestinationPage: React.FC = () => {
         ) : null}
 
         {destinationCityPages.length > 0 && (
-          <section className="mt-6 rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 space-y-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-stone-900 tracking-tight">
-                {destinationMeta.name} Tour Packages by Departure City
-              </h2>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Explore flight routes, train connectivity &amp; customized {destinationMeta.name} tours departing from your city
-              </p>
+          <section className="mt-6 rounded-2xl border border-stone-200 bg-white p-4 sm:p-6 space-y-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-stone-900 tracking-tight">
+                  {destinationMeta.name} Tour Packages by Departure City
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Explore flight routes, train connectivity &amp; customized {destinationMeta.name} tours departing from your city
+                </p>
+              </div>
+              <span className="text-xs font-bold text-stone-500 tabular-nums">
+                {destinationCityPages.length} Indian Cities
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
               {destinationCityPages.map((cp) => (
@@ -1225,10 +1239,17 @@ export const DestinationPage: React.FC = () => {
                   key={cp.id}
                   type="button"
                   onClick={() => navigateToCityPage(cp.slug)}
-                  className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#9b0000]/60 text-left transition cursor-pointer flex items-center justify-between gap-2"
+                  className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#9b0000]/60 text-left transition cursor-pointer flex items-center justify-between gap-2 min-h-[44px]"
                 >
-                  <span className="text-xs font-bold text-stone-800 truncate">
-                    From {cp.cityName}
+                  <span className="min-w-0">
+                    <span className="text-xs font-bold text-stone-900 leading-snug block">
+                      From {cp.cityName}
+                    </span>
+                    {cp.cityState && (
+                      <span className="text-[10px] font-medium text-stone-500 leading-tight block mt-0.5">
+                        {cp.cityState}
+                      </span>
+                    )}
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                 </button>

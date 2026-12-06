@@ -59,6 +59,7 @@ export const CitySeoPagesManager: React.FC = () => {
     deleteCityPage,
     deleteCityPagesBulk,
     navigateToCityPage,
+    navigateToInfoPage,
   } = useTours();
 
   const [subTab, setSubTab] = useState<'generator' | 'manage'>('generator');
@@ -89,18 +90,9 @@ export const CitySeoPagesManager: React.FC = () => {
 
   const [cityRegionFilter, setCityRegionFilter] = useState<CityFilterRegion>('all');
   const [citySearch, setCitySearch] = useState('');
-  const [selectedCitySlugs, setSelectedCitySlugs] = useState<string[]>([
-    'kolkata',
-    'delhi',
-    'mumbai',
-    'bengaluru',
-    'ahmedabad',
-    'pune',
-    'hyderabad',
-    'chennai',
-    'jaipur',
-    'lucknow',
-  ]);
+  const [selectedCitySlugs, setSelectedCitySlugs] = useState<string[]>(() =>
+    INDIAN_MAJOR_CITIES.map((c) => c.slug)
+  );
 
   // Add custom city inline form
   const [showCustomCityForm, setShowCustomCityForm] = useState(false);
@@ -313,9 +305,39 @@ export const CitySeoPagesManager: React.FC = () => {
 
     const res = upsertCityPagesBulk(drafts, { overwriteExisting });
     showToast(
-      `Generated batch complete: ${res.added} created, ${res.updated} updated, ${res.skipped} kept unchanged.`
+      `Generated batch complete: ${res.added} created, ${res.updated} updated, ${res.skipped} kept unchanged. Saving to live site & sitemap...`
     );
+    void res.syncPromise.then((ok) => {
+      if (ok) {
+        showToast(
+          `Saved & published: ${res.added} created, ${res.updated} updated. Now live for users & included in /sitemap.xml.`
+        );
+      } else {
+        showToast(
+          `Saved in browser (${res.added} created, ${res.updated} updated), but server database sync could not be confirmed. Refresh admin session if public users or /sitemap.xml need syncing.`
+        );
+      }
+    });
     setSubTab('manage');
+  };
+
+  const handlePublishAllDrafts = () => {
+    const draftIds = cityPages.filter((p) => p.status !== 'published').map((p) => p.id);
+    if (draftIds.length === 0) {
+      showToast('All created city pages are already published and live in /sitemap.xml.');
+      return;
+    }
+    updateCityPagesBulk(draftIds, (p) => ({
+      ...p,
+      status: 'published',
+      seo: {
+        ...p.seo,
+        noIndex: false,
+        canonicalUrl: `https://holidayshunt.com/${p.slug}`,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+    showToast(`Published ${draftIds.length} city pages — now live for users & included in /sitemap.xml.`);
   };
 
   // Manage & Bulk SEO logic
@@ -487,7 +509,7 @@ export const CitySeoPagesManager: React.FC = () => {
               Bulk City Landing Pages &amp; City SEO Studio
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 max-w-2xl">
-              Target major Indian departure cities (Kolkata, Delhi, Mumbai, Bengaluru &amp; 32+ cities) in bulk with unique travel logistics, live tour packages, XML sitemap URLs, and schema markup.
+              Target {allCities.length}+ India main cities (Kolkata, Delhi, Mumbai, Bengaluru, Chennai, Hyderabad, Pune, Ahmedabad, Jaipur &amp; tier-2 hubs) in bulk with unique travel logistics, live packages, XML sitemap URLs, and schema markup.
             </p>
           </div>
 
@@ -507,33 +529,65 @@ export const CitySeoPagesManager: React.FC = () => {
           </div>
         </div>
 
-        {/* Sub-tab Switcher */}
-        <div className="flex items-center gap-2 pt-2 border-t border-stone-100">
-          <button
-            type="button"
-            onClick={() => setSubTab('generator')}
-            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
-              subTab === 'generator'
-                ? 'bg-[#9b0000] text-white'
-                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Bulk Generator Studio</span>
-          </button>
+        {/* Sub-tab Switcher & Quick Publish/Sitemap Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSubTab('generator')}
+              className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
+                subTab === 'generator'
+                  ? 'bg-[#9b0000] text-white'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Bulk Generator Studio</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSubTab('manage')}
-            className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
-              subTab === 'manage'
-                ? 'bg-stone-900 text-white'
-                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Manage &amp; Bulk SEO ({cityPages.length})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('manage')}
+              className={`px-4 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-2 ${
+                subTab === 'manage'
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Manage &amp; Bulk SEO ({cityPages.length})</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {draftCount > 0 && (
+              <button
+                type="button"
+                onClick={handlePublishAllDrafts}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+              >
+                Publish All Drafts ({draftCount})
+              </button>
+            )}
+            <a
+              href="/sitemap.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition inline-flex items-center gap-1.5"
+            >
+              <Globe className="w-3.5 h-3.5 text-emerald-700" />
+              <span>/sitemap.xml</span>
+              <ExternalLink className="w-3 h-3 text-stone-500" />
+            </a>
+            <button
+              type="button"
+              onClick={() => navigateToInfoPage('sitemap')}
+              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#9b0000]" />
+              <span>View Site Directory</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -703,7 +757,14 @@ export const CitySeoPagesManager: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCitySlugs(allCities.map((c) => c.slug))}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    All India Main Cities ({allCities.length})
+                  </button>
                   <button
                     type="button"
                     onClick={handleSelectFilteredCities}

@@ -196,19 +196,23 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
     return 6499;
   }, [matchingPackages, resolvedDestination]);
 
-  // Internal linking: sibling city pages for same destination + other cities
+  // Internal linking: all published sibling city pages for same destination + other cities
   const siblingCityLinks = useMemo(() => {
     if (!page) return [];
     const publishedPages = cityPages.filter(
-      (cp) => cp.status === 'published' && cp.slug.toLowerCase() !== page.slug.toLowerCase()
+      (cp) => String(cp.status || '').toLowerCase() === 'published' && cp.slug.toLowerCase() !== page.slug.toLowerCase()
     );
     if (page.destinationSlug) {
       const sameDest = publishedPages.filter(
-        (cp) => cp.destinationSlug === page.destinationSlug
+        (cp) =>
+          (cp.destinationSlug || '').toLowerCase() === page.destinationSlug!.toLowerCase() ||
+          (page.destinationName &&
+            cp.destinationName &&
+            cp.destinationName.toLowerCase() === page.destinationName.toLowerCase())
       );
-      if (sameDest.length > 0) return sameDest.slice(0, 12);
+      if (sameDest.length > 0) return sameDest;
     }
-    return publishedPages.slice(0, 12);
+    return publishedPages;
   }, [cityPages, page]);
 
   // SEO updates
@@ -772,7 +776,9 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                         <div className="mt-3 pt-3 border-t border-stone-100 flex items-center flex-wrap gap-x-4 gap-y-1.5 text-xs font-semibold text-stone-700">
                           <span className="flex items-center gap-1.5">
                             <Hotel className="w-3.5 h-3.5 text-stone-600" />
-                            Verified Stay
+                            {pkg.hotels && pkg.hotels.length > 0
+                              ? `${pkg.hotels.length} Verified ${pkg.hotels.length === 1 ? 'Property' : 'Properties'}`
+                              : 'Verified Hotels & Houseboat'}
                           </span>
                           <span className="flex items-center gap-1.5">
                             <Car className="w-3.5 h-3.5 text-stone-600" />
@@ -932,14 +938,19 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
 
         {/* Departure City Internal Links Switcher */}
         {siblingCityLinks.length > 0 && (
-          <section className="bg-white rounded-2xl border border-stone-200 p-5 sm:p-6 space-y-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-stone-900">
-                Explore {page.destinationName || 'Tour Packages'} from Other Indian Cities
-              </h2>
-              <p className="text-xs text-stone-500">
-                Switch departure city for tailored flight, railway &amp; itinerary guidance
-              </p>
+          <section className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-6 space-y-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-stone-900">
+                  Explore {page.destinationName || 'Tour Packages'} from Other Indian Cities
+                </h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Switch departure city for tailored flight, railway &amp; itinerary guidance
+                </p>
+              </div>
+              <span className="text-xs font-bold text-stone-500 tabular-nums">
+                {siblingCityLinks.length} Indian Cities
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
               {siblingCityLinks.map((cp) => (
@@ -947,10 +958,22 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                   key={cp.id}
                   type="button"
                   onClick={() => navigateToCityPage(cp.slug)}
-                  className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#9b0000]/50 text-left transition cursor-pointer flex items-center justify-between gap-2"
+                  aria-label={
+                    cp.destinationName
+                      ? `${cp.destinationName} tour packages from ${cp.cityName}`
+                      : `Tour packages from ${cp.cityName}`
+                  }
+                  className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#9b0000]/50 text-left transition cursor-pointer flex items-center justify-between gap-2 min-h-[44px]"
                 >
-                  <span className="text-xs font-bold text-stone-800 truncate">
-                    {cp.destinationName ? `${cp.destinationName} from ${cp.cityName}` : `Tours from ${cp.cityName}`}
+                  <span className="min-w-0">
+                    <span className="text-xs font-bold text-stone-900 leading-snug block">
+                      From {cp.cityName}
+                    </span>
+                    {cp.cityState && (
+                      <span className="text-[10px] font-medium text-stone-500 leading-tight block mt-0.5">
+                        {cp.cityState}
+                      </span>
+                    )}
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                 </button>

@@ -1841,7 +1841,7 @@ app.get('/sitemap.xml', (_req, res) => {
   if (Array.isArray(cityPages)) {
     for (const cityPage of cityPages) {
       const slug = String(cityPage?.slug || '').trim().replace(/^\/+|\/+$/g, '');
-      if (!slug || cityPage?.status !== 'published') continue;
+      if (!slug || String(cityPage?.status || '').toLowerCase() !== 'published') continue;
       addEntry(`/${encodeURIComponent(slug)}`, 'weekly', '0.8', cityPage?.updatedAt || today);
     }
   }

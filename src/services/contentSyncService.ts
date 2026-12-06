@@ -36,6 +36,7 @@ export const SYNCED_REGISTRIES: SyncedRegistryDef[] = [
   { id: 'registry-custom-pages-v2', storageKey: 'hh_custom_pages_v2', title: 'Custom Pages Registry', contentType: 'shared_local_state' },
   { id: 'registry-custom-pages', storageKey: 'hh_custom_pages_v1', title: 'Legacy Custom Pages Registry', contentType: 'shared_local_state' },
   { id: 'registry-city-pages-v1', storageKey: 'hh_city_landing_pages_v1', title: 'City SEO Landing Pages Registry', contentType: 'shared_local_state' },
+  { id: 'registry-deleted-city-pages', storageKey: 'hh_deleted_city_page_ids', title: 'Deleted City Landing Page IDs', contentType: 'shared_local_state' },
   { id: 'registry-page-seo', storageKey: 'hh_page_seo_configs_v1', title: 'Page SEO Configs Registry', contentType: 'shared_local_state' },
   { id: 'registry-media-assets-v2', storageKey: 'hh_media_assets_v2', title: 'Media Assets Registry', contentType: 'shared_local_state' },
   { id: 'registry-media-assets', storageKey: 'hh_media_assets_v1', title: 'Legacy Media Assets Registry', contentType: 'shared_local_state' },
@@ -305,6 +306,7 @@ export function clearSharedRegistryCache() {
         if (
           reg.storageKey !== 'hh_deleted_blog_post_ids' &&
           reg.storageKey !== 'hh_deleted_blog_category_ids' &&
+          reg.storageKey !== 'hh_deleted_city_page_ids' &&
           reg.storageKey !== 'hh_booking_inquiries_v2'
         ) {
           window.localStorage.removeItem(reg.storageKey);
@@ -413,6 +415,19 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       }
     } catch {}
 
+    // Preserve any locally created/updated city landing pages so a page reload or
+    // in-flight server sync never discards freshly generated city SEO pages.
+    let localCityPagesForMigration: string | null = null;
+    try {
+      const rawCityPages = window.localStorage.getItem('hh_city_landing_pages_v1');
+      if (rawCityPages) {
+        const parsedCityPages = JSON.parse(rawCityPages);
+        if (Array.isArray(parsedCityPages) && parsedCityPages.length > 0) {
+          localCityPagesForMigration = JSON.stringify(parsedCityPages);
+        }
+      }
+    } catch {}
+
     // Purge stale browser copies first so legacy/dummy content cannot flash or be pushed back.
     clearSharedRegistryCache();
 
@@ -432,6 +447,9 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       }
       if (localGuideCategoriesForMigration) {
         try { window.localStorage.setItem('hh_guide_categories_v2', localGuideCategoriesForMigration); } catch {}
+      }
+      if (localCityPagesForMigration) {
+        try { window.localStorage.setItem('hh_city_landing_pages_v1', localCityPagesForMigration); } catch {}
       }
       if (pendingLocalPackages.length > 0) {
         try {
@@ -471,6 +489,12 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
         try {
           window.localStorage.setItem('hh_guide_categories_v2', localGuideCategoriesForMigration);
           void syncRegistryToServer('hh_guide_categories_v2', localGuideCategoriesForMigration);
+        } catch {}
+      }
+      if (localCityPagesForMigration) {
+        try {
+          window.localStorage.setItem('hh_city_landing_pages_v1', localCityPagesForMigration);
+          void syncRegistryToServer('hh_city_landing_pages_v1', localCityPagesForMigration);
         } catch {}
       }
       if (pendingLocalPackages.length > 0) {
@@ -836,6 +860,80 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       } catch {}
     }
 
+    // Merge city landing pages & city deletion tombstones so created pages survive reload and sync to D1/sitemap.
+    let cityPagesNeedRetrySync = false;
+    let deletedCityPageKeys = new Set<string>();
+    try {
+      const localDelRaw = window.localStorage.getItem('hh_deleted_city_page_ids');
+      const serverDelItem = serverItemsByKey.get('hh_deleted_city_page_ids');
+      const localDel = localDelRaw ? JSON.parse(localDelRaw) : [];
+      const serverDel = serverDelItem?.value ? JSON.parse(serverDelItem.value) : [];
+      deletedCityPageKeys = new Set(
+        [...(Array.isArray(serverDel) ? serverDel : []), ...(Array.isArray(localDel) ? localDel : [])]
+          .map((x) => String(x || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      if (deletedCityPageKeys.size > 0 || serverDelItem) {
+        const mergedDel = JSON.stringify(Array.from(deletedCityPageKeys));
+        serverItemsByKey.set('hh_deleted_city_page_ids', {
+          id: 'registry-deleted-city-pages',
+          storageKey: 'hh_deleted_city_page_ids',
+          value: mergedDel,
+          updatedAt: new Date().toISOString(),
+        });
+        window.localStorage.setItem('hh_deleted_city_page_ids', mergedDel);
+        if (deletedCityPageKeys.size > 0) {
+          void syncRegistryToServer('hh_deleted_city_page_ids', mergedDel);
+        }
+      }
+    } catch {}
+
+    try {
+      const serverCityItem = serverItemsByKey.get('hh_city_landing_pages_v1');
+      const serverCities: any[] = serverCityItem?.value ? JSON.parse(serverCityItem.value) : [];
+      const localCities: any[] = localCityPagesForMigration ? JSON.parse(localCityPagesForMigration) : [];
+      const bySlug = new Map<string, any>();
+
+      if (Array.isArray(serverCities)) {
+        for (const cp of serverCities) {
+          const slug = String(cp?.slug || '').trim().toLowerCase();
+          const id = String(cp?.id || '').trim().toLowerCase();
+          if (!slug || deletedCityPageKeys.has(slug) || (id && deletedCityPageKeys.has(id))) continue;
+          bySlug.set(slug, cp);
+        }
+      }
+
+      if (Array.isArray(localCities)) {
+        for (const cp of localCities) {
+          const slug = String(cp?.slug || '').trim().toLowerCase();
+          const id = String(cp?.id || '').trim().toLowerCase();
+          if (!slug || deletedCityPageKeys.has(slug) || (id && deletedCityPageKeys.has(id))) continue;
+          const existing = bySlug.get(slug);
+          if (!existing) {
+            bySlug.set(slug, cp);
+            cityPagesNeedRetrySync = true;
+          } else {
+            const existingTs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
+            const localTs = cp?.updatedAt ? new Date(cp.updatedAt).getTime() : 0;
+            if (localTs > existingTs) {
+              bySlug.set(slug, cp);
+              cityPagesNeedRetrySync = true;
+            }
+          }
+        }
+      }
+
+      if (bySlug.size > 0 || serverCityItem) {
+        const mergedArray = Array.from(bySlug.values());
+        serverItemsByKey.set('hh_city_landing_pages_v1', {
+          id: 'registry-city-pages-v1',
+          storageKey: 'hh_city_landing_pages_v1',
+          value: JSON.stringify(mergedArray),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch {}
+
     isHydrating = true;
     try {
       for (const [key, item] of serverItemsByKey) {
@@ -890,6 +988,13 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       void syncRegistryToServer(
         'hh_tour_packages_v2',
         serverItemsByKey.get('hh_tour_packages_v2')!.value
+      );
+    }
+
+    if (cityPagesNeedRetrySync && serverItemsByKey.has('hh_city_landing_pages_v1')) {
+      void syncRegistryToServer(
+        'hh_city_landing_pages_v1',
+        serverItemsByKey.get('hh_city_landing_pages_v1')!.value
       );
     }
 

@@ -195,7 +195,7 @@ interface TourContextType {
 
   // Programmatic City SEO Landing Pages (Bulk & Individual CRUD)
   cityPages: CityLandingPage[];
-  upsertCityPagesBulk: (pages: CityLandingPage[], options?: { overwriteExisting?: boolean }) => { added: number; updated: number; skipped: number };
+  upsertCityPagesBulk: (pages: CityLandingPage[], options?: { overwriteExisting?: boolean }) => { added: number; updated: number; skipped: number; syncPromise: Promise<boolean> };
   updateCityPage: (updatedPage: CityLandingPage) => void;
   updateCityPagesBulk: (ids: string[], patchFn: (page: CityLandingPage) => CityLandingPage) => void;
   deleteCityPage: (id: string) => void;
@@ -1875,8 +1875,20 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : trimmedSeg.startsWith('city/')
             ? trimmedSeg.slice('city/'.length)
             : trimmedSeg;
-        const matchedCityPage = cityPagesRef.current.find(
-          (cp) => cp.slug.toLowerCase() === cleanSeg || cp.slug.toLowerCase() === trimmedSeg
+        const knownCityPages = (() => {
+          if (cityPagesRef.current.length > 0) return cityPagesRef.current;
+          try {
+            const raw = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        })();
+        const matchedCityPage = knownCityPages.find(
+          (cp: any) =>
+            String(cp?.slug || '').toLowerCase() === cleanSeg ||
+            String(cp?.slug || '').toLowerCase() === trimmedSeg
         );
         const looksLikeCityLandingPath =
           Boolean(matchedCityPage) ||
@@ -2080,6 +2092,27 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
               const slug = String(item?.slug || '').trim().toLowerCase();
               return id && !deleted.includes(id) && !deleted.includes(slug);
             }));
+          }
+        }
+        const cp = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
+        if (cp) {
+          const parsed = JSON.parse(cp);
+          if (Array.isArray(parsed)) {
+            const deletedCity = new Set(getDeletedItems('hh_deleted_city_page_ids').map((id) => String(id).trim().toLowerCase()));
+            const activeCities = parsed.filter((item: CityLandingPage) => {
+              const id = String(item?.id || '').trim().toLowerCase();
+              const slug = String(item?.slug || '').trim().toLowerCase();
+              return Boolean(slug) && !deletedCity.has(slug) && (!id || !deletedCity.has(id));
+            });
+            cityPagesRef.current = activeCities;
+            setCityPages(activeCities);
+            if (typeof window !== 'undefined') {
+              const pathSeg = decodeURIComponent(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+              if (pathSeg && pathSeg !== 'admin-rudra-0712') {
+                const matched = activeCities.find((item) => item.slug.toLowerCase() === pathSeg);
+                if (matched) setActiveCityPageSlug(matched.slug);
+              }
+            }
           }
         }
       } catch {}
@@ -3300,6 +3333,18 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Programmatic City SEO Landing Pages Operations (Bulk & Individual)
+  const commitCityPagesState = (next: CityLandingPage[]): Promise<boolean> => {
+    cityPagesRef.current = next;
+    setCityPages(next);
+    try {
+      const serialized = JSON.stringify(next);
+      localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
+      return syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
+    } catch {
+      return Promise.resolve(false);
+    }
+  };
+
   const upsertCityPagesBulk = (
     incomingPages: CityLandingPage[],
     options: { overwriteExisting?: boolean } = {}
@@ -3308,101 +3353,103 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let updated = 0;
     let skipped = 0;
     const overwrite = options.overwriteExisting ?? true;
+    const now = new Date().toISOString();
 
-    setCityPages((prev) => {
-      const bySlug = new Map<string, CityLandingPage>();
-      for (const existing of prev) {
-        bySlug.set(existing.slug.toLowerCase(), existing);
-      }
+    const bySlug = new Map<string, CityLandingPage>();
+    for (const existing of cityPagesRef.current) {
+      bySlug.set(existing.slug.toLowerCase(), existing);
+    }
 
-      for (const item of incomingPages) {
-        const key = item.slug.toLowerCase();
-        const existing = bySlug.get(key);
-        if (existing) {
-          if (overwrite) {
-            bySlug.set(key, {
-              ...item,
-              id: existing.id,
-              createdAt: existing.createdAt || item.createdAt,
-              updatedAt: new Date().toISOString(),
-            });
-            updated += 1;
-          } else {
-            skipped += 1;
-          }
+    const recreatedKeys = new Set<string>();
+    for (const item of incomingPages) {
+      const normalizedItem: CityLandingPage = {
+        ...item,
+        status: item.status === 'draft' ? 'draft' : 'published',
+      };
+      const key = normalizedItem.slug.toLowerCase();
+      recreatedKeys.add(key);
+      if (normalizedItem.id) recreatedKeys.add(normalizedItem.id.toLowerCase());
+      const existing = bySlug.get(key);
+      if (existing) {
+        if (overwrite) {
+          bySlug.set(key, {
+            ...normalizedItem,
+            id: existing.id,
+            createdAt: existing.createdAt || normalizedItem.createdAt,
+            updatedAt: now,
+          });
+          updated += 1;
         } else {
-          bySlug.set(key, item);
-          added += 1;
+          skipped += 1;
         }
+      } else {
+        bySlug.set(key, normalizedItem);
+        added += 1;
       }
+    }
 
-      const next = Array.from(bySlug.values());
-      try {
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-      } catch {}
-      return next;
-    });
+    try {
+      const deleted = getDeletedItems('hh_deleted_city_page_ids');
+      if (deleted.length > 0) {
+        const remaining = deleted.filter((d) => !recreatedKeys.has(String(d).trim().toLowerCase()));
+        const serializedDel = JSON.stringify(remaining);
+        localStorage.setItem('hh_deleted_city_page_ids', serializedDel);
+        void syncRegistryToServer('hh_deleted_city_page_ids', serializedDel);
+      }
+    } catch {}
 
-    return { added, updated, skipped };
+    const next = Array.from(bySlug.values());
+    const syncPromise = commitCityPagesState(next);
+
+    return { added, updated, skipped, syncPromise };
   };
 
   const updateCityPage = (updatedPage: CityLandingPage) => {
-    setCityPages((prev) => {
-      const next = prev.map((p) =>
-        p.id === updatedPage.id || p.slug === updatedPage.slug
-          ? { ...updatedPage, updatedAt: new Date().toISOString() }
-          : p
-      );
-      try {
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-      } catch {}
-      return next;
-    });
+    const now = new Date().toISOString();
+    const next = cityPagesRef.current.map((p) =>
+      p.id === updatedPage.id || p.slug === updatedPage.slug
+        ? { ...updatedPage, updatedAt: now }
+        : p
+    );
+    void commitCityPagesState(next);
   };
 
   const updateCityPagesBulk = (ids: string[], patchFn: (page: CityLandingPage) => CityLandingPage) => {
     const idSet = new Set(ids);
     const now = new Date().toISOString();
-    setCityPages((prev) => {
-      const next = prev.map((p) =>
-        idSet.has(p.id) ? { ...patchFn(p), updatedAt: now } : p
-      );
-      try {
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-      } catch {}
-      return next;
-    });
+    const next = cityPagesRef.current.map((p) =>
+      idSet.has(p.id) ? { ...patchFn(p), updatedAt: now } : p
+    );
+    void commitCityPagesState(next);
   };
 
   const deleteCityPage = (id: string) => {
-    setCityPages((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      try {
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-      } catch {}
-      return next;
-    });
+    const target = cityPagesRef.current.find((p) => p.id === id);
+    const next = cityPagesRef.current.filter((p) => p.id !== id);
+    try {
+      const existing = getDeletedItems('hh_deleted_city_page_ids');
+      const additions = [id, target?.slug].filter(Boolean).map((x) => String(x).toLowerCase());
+      const merged = Array.from(new Set([...existing.map((x) => String(x).toLowerCase()), ...additions]));
+      const serializedDel = JSON.stringify(merged);
+      localStorage.setItem('hh_deleted_city_page_ids', serializedDel);
+      void syncRegistryToServer('hh_deleted_city_page_ids', serializedDel);
+    } catch {}
+    void commitCityPagesState(next);
   };
 
   const deleteCityPagesBulk = (ids: string[]) => {
     const idSet = new Set(ids);
-    setCityPages((prev) => {
-      const next = prev.filter((p) => !idSet.has(p.id));
-      try {
-        const serialized = JSON.stringify(next);
-        localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-        void syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-      } catch {}
-      return next;
-    });
+    const removed = cityPagesRef.current.filter((p) => idSet.has(p.id));
+    const next = cityPagesRef.current.filter((p) => !idSet.has(p.id));
+    try {
+      const existing = getDeletedItems('hh_deleted_city_page_ids');
+      const additions = removed.flatMap((p) => [p.id, p.slug]).filter(Boolean).map((x) => String(x).toLowerCase());
+      const merged = Array.from(new Set([...existing.map((x) => String(x).toLowerCase()), ...additions, ...ids.map((x) => x.toLowerCase())]));
+      const serializedDel = JSON.stringify(merged);
+      localStorage.setItem('hh_deleted_city_page_ids', serializedDel);
+      void syncRegistryToServer('hh_deleted_city_page_ids', serializedDel);
+    } catch {}
+    void commitCityPagesState(next);
   };
 
   // Media Library Operations

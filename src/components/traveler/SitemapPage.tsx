@@ -130,7 +130,7 @@ export const SitemapPage: React.FC = () => {
   }, [customPages, searchQuery]);
 
   const filteredCityPages = useMemo(() => {
-    const published = cityPages.filter((p) => p.status === 'published');
+    const published = cityPages.filter((p) => String(p.status || '').toLowerCase() === 'published');
     if (!searchQuery.trim()) return published;
     const q = searchQuery.toLowerCase();
     return published.filter(
@@ -143,7 +143,7 @@ export const SitemapPage: React.FC = () => {
   }, [cityPages, searchQuery]);
 
   const publishedCityPagesCount = useMemo(
-    () => cityPages.filter((p) => p.status === 'published').length,
+    () => cityPages.filter((p) => String(p.status || '').toLowerCase() === 'published').length,
     [cityPages]
   );
 
@@ -172,9 +172,13 @@ export const SitemapPage: React.FC = () => {
     });
 
     // City Landing Pages
-    cityPages.filter(p => p.status === 'published').forEach(cp => {
-      entries.push({ loc: `${baseUrl}/${cp.slug}`, lastmod: today, changefreq: 'weekly', priority: '0.8' });
-    });
+    cityPages
+      .filter((p) => String(p.status || '').toLowerCase() === 'published' && Boolean(p.slug))
+      .forEach((cp) => {
+        const cleanSlug = String(cp.slug).trim().replace(/^\/+|\/+$/g, '');
+        const lastmod = cp.updatedAt ? String(cp.updatedAt).slice(0, 10) : today;
+        entries.push({ loc: `${baseUrl}/${encodeURIComponent(cleanSlug)}`, lastmod, changefreq: 'weekly', priority: '0.8' });
+      });
 
     // Guides
     guides.filter(g => g.status === 'published').forEach(g => {

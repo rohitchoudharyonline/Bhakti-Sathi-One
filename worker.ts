@@ -232,8 +232,9 @@ export default {
           const cityPages = byId.get('registry-city-pages-v1');
           if (Array.isArray(cityPages)) for (const cp of cityPages) {
             const slug = String(cp?.slug || '').trim().replace(/^\/+|\/+$/g, '');
-            if (!slug || cp?.status !== 'published') continue;
-            add(`/${encodeURIComponent(slug)}`, 'weekly', '0.8', cp?.updatedAt || cp?.updated_at || today);
+            if (!slug || String(cp?.status || '').toLowerCase() !== 'published') continue;
+            const lastmod = String(cp?.updatedAt || cp?.updated_at || today).slice(0, 10) || today;
+            add(`/${encodeURIComponent(slug)}`, 'weekly', '0.8', lastmod);
           }
 
           const body = [

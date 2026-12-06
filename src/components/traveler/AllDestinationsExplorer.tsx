@@ -9,7 +9,15 @@ import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver
 import { motion } from 'motion/react';
 
 export const AllDestinationsExplorer: React.FC = () => {
-  const { destinations, mediaAssets, navigateToHome, navigateToDestination, agencySettings, pageSeoConfigs } = useTours();
+  const {
+    destinations,
+    cityPages,
+    mediaAssets,
+    navigateToHome,
+    navigateToDestination,
+    navigateToCityPage,
+    pageSeoConfigs,
+  } = useTours();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
 
@@ -17,6 +25,11 @@ export const AllDestinationsExplorer: React.FC = () => {
     const list = Object.values(destinations || {}) as DestinationMeta[];
     return list;
   }, [destinations]);
+
+  const publishedCityPages = useMemo(
+    () => (cityPages || []).filter((cp) => String(cp.status || '').toLowerCase() === 'published'),
+    [cityPages]
+  );
 
   // SEO Update on mount
   useEffect(() => {
@@ -217,6 +230,46 @@ export const AllDestinationsExplorer: React.FC = () => {
                 </motion.div>
               ))}
             </div>
+          )}
+
+          {publishedCityPages.length > 0 && (
+            <section className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-6 space-y-3.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-stone-900 tracking-tight">
+                    Tour Packages by Indian Departure City
+                  </h2>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Select your departure city for flight routes, train timings &amp; customized tour packages
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-stone-500 tabular-nums">
+                  {publishedCityPages.length} City Pages
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                {publishedCityPages.map((cp) => (
+                  <button
+                    key={cp.id}
+                    type="button"
+                    onClick={() => navigateToCityPage(cp.slug)}
+                    className="px-3.5 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#9b0000]/60 text-left transition cursor-pointer flex items-center justify-between gap-2 min-h-[44px]"
+                  >
+                    <span className="min-w-0">
+                      <span className="text-xs font-bold text-stone-900 leading-snug block">
+                        {cp.destinationName ? `${cp.destinationName} · From ${cp.cityName}` : `From ${cp.cityName}`}
+                      </span>
+                      {cp.cityState && (
+                        <span className="text-[10px] font-medium text-stone-500 leading-tight block mt-0.5">
+                          {cp.cityState}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
         </main>
       </div>
