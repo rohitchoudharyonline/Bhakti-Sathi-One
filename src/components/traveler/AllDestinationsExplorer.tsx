@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { ArrowLeft, ArrowRight, Search, X, MapPin, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Search, X, MapPin, ChevronRight, Globe } from 'lucide-react';
 import { useTours } from '../../context/TourContext';
 import { updatePageSeo } from '../../utils/seo';
 import { Navbar } from '../common/Navbar';
@@ -70,12 +70,29 @@ export const AllDestinationsExplorer: React.FC = () => {
 
       const matchesFilter =
         selectedFilter === 'all' ||
+        (selectedFilter === 'domestic' && !dest.isInternational) ||
+        (selectedFilter === 'international' && Boolean(dest.isInternational)) ||
         selectedFilter === dest.slug ||
         selectedFilter === dest.id;
 
       return matchesSearch && matchesFilter;
     });
   }, [destinationsList, searchQuery, selectedFilter]);
+
+  const hasInternationalDestinations = useMemo(
+    () => destinationsList.some((d) => Boolean(d.isInternational)),
+    [destinationsList]
+  );
+
+  const domesticFiltered = useMemo(
+    () => filteredDestinations.filter((d) => !d.isInternational),
+    [filteredDestinations]
+  );
+
+  const internationalFiltered = useMemo(
+    () => filteredDestinations.filter((d) => Boolean(d.isInternational)),
+    [filteredDestinations]
+  );
 
   const handleSelect = (slug: string) => {
     navigateToDestination(slug);
@@ -149,6 +166,32 @@ export const AllDestinationsExplorer: React.FC = () => {
               >
                 All Places ({destinationsList.length})
               </button>
+              {hasInternationalDestinations && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFilter('domestic')}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                      selectedFilter === 'domestic'
+                        ? 'bg-stone-900 text-white shadow-xs'
+                        : 'bg-white hover:bg-stone-100 text-stone-700 border border-stone-200'
+                    }`}
+                  >
+                    Domestic ({destinationsList.filter((d) => !d.isInternational).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFilter('international')}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                      selectedFilter === 'international'
+                        ? 'bg-stone-900 text-white shadow-xs'
+                        : 'bg-white hover:bg-stone-100 text-stone-700 border border-stone-200'
+                    }`}
+                  >
+                    International ({destinationsList.filter((d) => Boolean(d.isInternational)).length})
+                  </button>
+                </>
+              )}
               {destinationsList.map((d) => (
                 <button
                   key={d.slug || d.id}
@@ -187,48 +230,101 @@ export const AllDestinationsExplorer: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-              {filteredDestinations.map((dest, index) => (
-                <motion.div
-                  key={dest.id || dest.slug}
-                  initial={{ opacity: 0, y: 15 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.4, delay: index * 0.05 }}
-                >
-                  <div
-                    onClick={() => handleSelect(dest.slug || dest.id)}
-                    className="group relative aspect-[4/3] rounded-2xl overflow-hidden cursor-pointer border border-stone-200 hover:border-[#9b0000] transition-all duration-300 ease-out shadow-[0_6px_20px_-6px_rgba(0,0,0,0.14)] hover:shadow-[0_22px_40px_-10px_rgba(0,0,0,0.25)] hover:scale-[1.025] hover:-translate-y-1 flex flex-col justify-between p-4 will-change-transform"
-                  >
-                    {/* Background Image */}
-                    <img
-                      src={resolveDisplayImage(dest.heroImage, mediaAssets)}
-                      alt={dest.displayName || dest.name}
-                      onError={(e) => handleImageError(e, dest.heroImage, mediaAssets)}
-                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-                      loading="lazy"
-                    />
-
-                    {/* Scrim Overlay */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent group-hover:from-stone-950/95 group-hover:via-stone-950/70 transition-all duration-300 pointer-events-none z-10" />
-
-                    {/* Brand Color Hover Overlay */}
-                    <div className="absolute inset-0 bg-[#9b0000]/0 group-hover:bg-[#9b0000]/10 transition-colors duration-500 pointer-events-none z-10 mix-blend-overlay" />
-
-                    {/* Bottom Destination Name & Brand-colored Arrow Only */}
-                    <div className="relative z-10 text-white pointer-events-none mt-auto">
-                      <div className="flex items-center justify-between gap-3 pt-2">
-                        <h3 className="text-lg sm:text-xl font-black text-white group-hover:text-[#F5C2C2] transition-colors drop-shadow-md leading-tight tracking-tight">
-                          {dest.displayName || dest.name}
-                        </h3>
-                        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#9b0000] group-hover:bg-[#9b0000] group-hover:text-white group-hover:scale-110 transition-all duration-300 shadow-md shrink-0">
-                          <ArrowRight className="w-4 h-4" />
+            <div className="space-y-10">
+              {domesticFiltered.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+                  {domesticFiltered.map((dest, index) => (
+                    <motion.div
+                      key={dest.id || dest.slug}
+                      initial={{ opacity: 0, y: 15 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true }}
+                      transition={{ duration: 0.4, delay: index * 0.05 }}
+                    >
+                      <div
+                        onClick={() => handleSelect(dest.slug || dest.id)}
+                        className="group relative aspect-[4/3] rounded-2xl overflow-hidden cursor-pointer border border-stone-200 hover:border-[#9b0000] transition-all duration-300 ease-out shadow-[0_6px_20px_-6px_rgba(0,0,0,0.14)] hover:shadow-[0_22px_40px_-10px_rgba(0,0,0,0.25)] hover:scale-[1.025] hover:-translate-y-1 flex flex-col justify-between p-4 will-change-transform"
+                      >
+                        <img
+                          src={resolveDisplayImage(dest.heroImage, mediaAssets)}
+                          alt={dest.displayName || dest.name}
+                          onError={(e) => handleImageError(e, dest.heroImage, mediaAssets)}
+                          className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                          loading="lazy"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent group-hover:from-stone-950/95 group-hover:via-stone-950/70 transition-all duration-300 pointer-events-none z-10" />
+                        <div className="absolute inset-0 bg-[#9b0000]/0 group-hover:bg-[#9b0000]/10 transition-colors duration-500 pointer-events-none z-10 mix-blend-overlay" />
+                        <div className="relative z-10 text-white pointer-events-none mt-auto">
+                          <div className="flex items-center justify-between gap-3 pt-2">
+                            <h3 className="text-lg sm:text-xl font-black text-white group-hover:text-[#F5C2C2] transition-colors drop-shadow-md leading-tight tracking-tight">
+                              {dest.displayName || dest.name}
+                            </h3>
+                            <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#9b0000] group-hover:bg-[#9b0000] group-hover:text-white group-hover:scale-110 transition-all duration-300 shadow-md shrink-0">
+                              <ArrowRight className="w-4 h-4" />
+                            </div>
+                          </div>
                         </div>
                       </div>
+                    </motion.div>
+                  ))}
+                </div>
+              )}
+
+              {internationalFiltered.length > 0 && (
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200 pb-3">
+                    <div>
+                      <h2 className="text-xl sm:text-2xl font-black text-[#1D1C1C] tracking-tight flex items-center gap-2">
+                        <Globe className="w-5 h-5 text-[#9b0000]" />
+                        <span>International Destinations</span>
+                      </h2>
+                      <p className="text-xs sm:text-sm text-stone-600 font-medium mt-0.5">
+                        Explore curated international holiday packages and global getaway circuits.
+                      </p>
                     </div>
+                    <span className="text-xs font-bold text-stone-500 tabular-nums">
+                      {internationalFiltered.length} {internationalFiltered.length === 1 ? 'Destination' : 'Destinations'}
+                    </span>
                   </div>
-                </motion.div>
-              ))}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+                    {internationalFiltered.map((dest, index) => (
+                      <motion.div
+                        key={dest.id || dest.slug}
+                        initial={{ opacity: 0, y: 15 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true }}
+                        transition={{ duration: 0.4, delay: index * 0.05 }}
+                      >
+                        <div
+                          onClick={() => handleSelect(dest.slug || dest.id)}
+                          className="group relative aspect-[4/3] rounded-2xl overflow-hidden cursor-pointer border border-stone-200 hover:border-[#9b0000] transition-all duration-300 ease-out shadow-[0_6px_20px_-6px_rgba(0,0,0,0.14)] hover:shadow-[0_22px_40px_-10px_rgba(0,0,0,0.25)] hover:scale-[1.025] hover:-translate-y-1 flex flex-col justify-between p-4 will-change-transform"
+                        >
+                          <img
+                            src={resolveDisplayImage(dest.heroImage, mediaAssets)}
+                            alt={dest.displayName || dest.name}
+                            onError={(e) => handleImageError(e, dest.heroImage, mediaAssets)}
+                            className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent group-hover:from-stone-950/95 group-hover:via-stone-950/70 transition-all duration-300 pointer-events-none z-10" />
+                          <div className="absolute inset-0 bg-[#9b0000]/0 group-hover:bg-[#9b0000]/10 transition-colors duration-500 pointer-events-none z-10 mix-blend-overlay" />
+                          <div className="relative z-10 text-white pointer-events-none mt-auto">
+                            <div className="flex items-center justify-between gap-3 pt-2">
+                              <h3 className="text-lg sm:text-xl font-black text-white group-hover:text-[#F5C2C2] transition-colors drop-shadow-md leading-tight tracking-tight">
+                                {dest.displayName || dest.name}
+                              </h3>
+                              <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#9b0000] group-hover:bg-[#9b0000] group-hover:text-white group-hover:scale-110 transition-all duration-300 shadow-md shrink-0">
+                                <ArrowRight className="w-4 h-4" />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           )}
 

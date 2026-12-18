@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
-import { Compass, MapPin } from 'lucide-react';
+import { Compass, Globe, MapPin } from 'lucide-react';
 import { useTours } from '../../context/TourContext';
 import { resolveDisplayImage } from '../../utils/imageResolver';
 
@@ -19,6 +19,9 @@ interface FeaturedDestinationsCarouselProps {
   onSelectDestination: (dest: DestinationItem) => void;
   title?: string;
   subtitle?: string;
+  sectionId?: string;
+  badgeLabel?: string;
+  badgeIcon?: 'compass' | 'globe';
 }
 
 export const getCleanDestinationName = (destination: any): string => {
@@ -69,12 +72,15 @@ export const FeaturedDestinationsCarousel: React.FC<FeaturedDestinationsCarousel
   onSelectDestination,
   title = "Destinations",
   subtitle = "Explore our verified tour destinations and handcrafted travel circuits.",
+  sectionId = "featured-destinations-section",
+  badgeLabel = "FEATURED DESTINATIONS",
+  badgeIcon = "compass",
 }) => {
   const { destinations, mediaAssets } = useTours();
 
   // Strictly show only destinations created in CMS - NO dummy destinations
   const list: DestinationItem[] = useMemo(() => {
-    const sourceList: any[] = (destinationsList && destinationsList.length > 0)
+    const sourceList: any[] = destinationsList !== undefined
       ? destinationsList
       : Object.values(destinations || {});
 
@@ -104,12 +110,16 @@ export const FeaturedDestinationsCarousel: React.FC<FeaturedDestinationsCarousel
   }
 
   return (
-    <section id="featured-destinations-section" className="py-6 sm:py-12 px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-4 sm:space-y-6 select-none">
+    <section id={sectionId} className="py-6 sm:py-12 px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-4 sm:space-y-6 select-none">
       {/* Header with Badge & Red Bar */}
       <div className="text-center sm:text-left space-y-2">
         <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FDF2F2] border border-[#F5C2C2] text-[#9b0000] text-[11px] sm:text-xs font-extrabold uppercase tracking-wider shadow-2xs">
-          <Compass className="w-3.5 h-3.5 text-[#9b0000] shrink-0" />
-          <span>FEATURED DESTINATIONS</span>
+          {badgeIcon === 'globe' ? (
+            <Globe className="w-3.5 h-3.5 text-[#9b0000] shrink-0" />
+          ) : (
+            <Compass className="w-3.5 h-3.5 text-[#9b0000] shrink-0" />
+          )}
+          <span>{badgeLabel}</span>
         </div>
 
         <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black text-stone-900 tracking-tight flex items-center justify-center sm:justify-start gap-2.5">

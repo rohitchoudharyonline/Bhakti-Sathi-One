@@ -423,7 +423,8 @@ export const LuxuryHomepage: React.FC = () => {
 
       return {
         id: d.id || d.slug,
-        type: 'domestic' as const,
+        type: d.isInternational ? ('international' as const) : ('domestic' as const),
+        isInternational: Boolean(d.isInternational),
         destinationType: d.destinationType || 'regular',
         name,
         subtitle: d.tagline || `${name} Holiday Destinations`,
@@ -442,6 +443,16 @@ export const LuxuryHomepage: React.FC = () => {
       };
     });
   }, [destinations]);
+
+  const domesticDestinations = useMemo(
+    () => filteredDestinations.filter((d) => d.type !== 'international'),
+    [filteredDestinations]
+  );
+
+  const internationalDestinations = useMemo(
+    () => filteredDestinations.filter((d) => d.type === 'international'),
+    [filteredDestinations]
+  );
 
   const handleRefresh = async () => {
     // Simulate real-time server check/refresh for latest yatra packages and agency settings
@@ -1128,7 +1139,20 @@ export const LuxuryHomepage: React.FC = () => {
             SIGNATURE TEERTH STHAL (SACRED PILGRIMAGE) CARDS
             ======================================================== */}
         <FeaturedDestinationsCarousel
-          destinationsList={filteredDestinations}
+          destinationsList={domesticDestinations}
+          onSelectDestination={(dest) => handleSelectLocationCard(dest as any)}
+        />
+
+        {/* ========================================================
+            INTERNATIONAL DESTINATIONS (SHOWN WHEN ADDED IN CMS)
+            ======================================================== */}
+        <FeaturedDestinationsCarousel
+          sectionId="international-destinations-section"
+          badgeLabel="INTERNATIONAL DESTINATIONS"
+          badgeIcon="globe"
+          title="International"
+          subtitle="Explore curated international holiday packages and global getaway circuits."
+          destinationsList={internationalDestinations}
           onSelectDestination={(dest) => handleSelectLocationCard(dest as any)}
         />
 

@@ -530,6 +530,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       name: name || d?.name || 'Destination',
       displayName: displayName || d?.displayName || name || 'Destination',
       heroImage,
+      isInternational: Boolean(d?.isInternational),
     };
   };
 

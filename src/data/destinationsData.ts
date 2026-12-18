@@ -41,6 +41,7 @@ export interface DestinationMeta {
   tourPackageFaqs?: { question: string; answer: string }[];
   guide: DestinationGuide;
   destinationType?: 'regular' | 'temple';
+  isInternational?: boolean;
   seoMetaTitle?: string;
   seoMetaDescription?: string;
   seoKeywords?: string;

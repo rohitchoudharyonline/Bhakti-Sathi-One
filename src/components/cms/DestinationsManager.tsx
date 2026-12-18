@@ -42,6 +42,7 @@ export const DestinationsManager: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'list' | 'editor'>('list');
   const [editingDest, setEditingDest] = useState<DestinationMeta | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [regionFilter, setRegionFilter] = useState<'all' | 'domestic' | 'international'>('all');
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [showMediaModal, setShowMediaModal] = useState(false);
   const [editorSubTab, setEditorSubTab] = useState<'basic' | 'seo' | 'schema'>('basic');
@@ -54,6 +55,7 @@ export const DestinationsManager: React.FC = () => {
     name: '',
     displayName: '',
     state: 'India',
+    isInternational: false,
     tagline: '',
     heroImage: '',
     guideTitle: '',
@@ -112,6 +114,7 @@ export const DestinationsManager: React.FC = () => {
       displayName: '',
       state: 'India',
       destinationType: 'regular',
+      isInternational: false,
       tagline: '',
       heroImage: '',
       guideTitle: '',
@@ -157,6 +160,7 @@ export const DestinationsManager: React.FC = () => {
   const handleStartEdit = (dest: DestinationMeta) => {
     setEditingDest(dest);
     const cloned = JSON.parse(JSON.stringify(dest)) as DestinationMeta;
+    cloned.isInternational = Boolean(cloned.isInternational);
     cloned.tourPackageFaqs = cloned.tourPackageFaqs || cloned.guide?.faqs || [];
     setFormData(cloned);
     setActiveTab('editor');
@@ -173,6 +177,7 @@ export const DestinationsManager: React.FC = () => {
 
     const finalDest: DestinationMeta = {
       ...formData,
+      isInternational: Boolean(formData.isInternational),
       slug: cleanSlug,
       id: cleanSlug,
       displayName: formData.name,
@@ -190,7 +195,11 @@ export const DestinationsManager: React.FC = () => {
   };
 
   const destinationList: DestinationMeta[] = Object.values(destinations) as DestinationMeta[];
+  const domesticCount = destinationList.filter((d) => !d.isInternational).length;
+  const internationalCount = destinationList.filter((d) => Boolean(d.isInternational)).length;
   const filteredDestinations = destinationList.filter((d) => {
+    if (regionFilter === 'domestic' && d.isInternational) return false;
+    if (regionFilter === 'international' && !d.isInternational) return false;
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
       return (
@@ -267,16 +276,41 @@ export const DestinationsManager: React.FC = () => {
       {/* VIEW 1: DESTINATIONS LIST */}
       {activeTab === 'list' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search destinations..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs focus:bg-white focus:outline-none"
-              />
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search destinations..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-stone-50 border border-stone-200 rounded-xl text-xs focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { key: 'all', label: 'All', count: destinationList.length },
+                    { key: 'domestic', label: 'Domestic', count: domesticCount },
+                    { key: 'international', label: 'International', count: internationalCount },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setRegionFilter(item.key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer tabular-nums ${
+                      regionFilter === item.key
+                        ? 'bg-black text-white'
+                        : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
+                    }`}
+                  >
+                    {item.label} ({item.count})
+                  </button>
+                ))}
+              </div>
             </div>
 
             {filteredDestinations.length > 0 && (
@@ -347,7 +381,12 @@ export const DestinationsManager: React.FC = () => {
                   </div>
 
                   <div className="p-4 space-y-2">
-                    <h3 className="text-base font-bold text-black leading-snug">{dest.name}</h3>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="text-base font-bold text-black leading-snug">{dest.name}</h3>
+                      <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${dest.isInternational ? 'text-[#9b0000]' : 'text-stone-400'}`}>
+                        {dest.isInternational ? 'International' : 'Domestic'}
+                      </span>
+                    </div>
                     <p className="text-xs text-stone-500 line-clamp-2 leading-relaxed">{dest.tagline}</p>
                     
                     <div className="pt-2 flex flex-wrap gap-1">
@@ -490,17 +529,43 @@ export const DestinationsManager: React.FC = () => {
                 </div>
 
                 <div className="md:col-span-1">
-                  <label className="block font-bold text-stone-700 mb-1">State / Union Territory</label>
+                  <label className="block font-bold text-stone-700 mb-1">Destination Section</label>
+                  <select
+                    value={formData.isInternational ? 'international' : 'domestic'}
+                    onChange={(e) => {
+                      const nextIsInternational = e.target.value === 'international';
+                      setFormData({
+                        ...formData,
+                        isInternational: nextIsInternational,
+                        state:
+                          nextIsInternational && formData.state === 'India'
+                            ? ''
+                            : !nextIsInternational && !formData.state
+                            ? 'India'
+                            : formData.state,
+                      });
+                    }}
+                    className="w-full p-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:outline-none"
+                  >
+                    <option value="domestic">Domestic (India)</option>
+                    <option value="international">International</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-1">
+                  <label className="block font-bold text-stone-700 mb-1">
+                    {formData.isInternational ? 'Country / Region' : 'State / Union Territory'}
+                  </label>
                   <input
                     type="text"
-                    placeholder="Jammu & Kashmir / Himachal Pradesh"
+                    placeholder={formData.isInternational ? 'e.g. UAE, Thailand, Bali, Singapore' : 'Jammu & Kashmir / Himachal Pradesh'}
                     value={formData.state}
                     onChange={(e) => setFormData({ ...formData, state: e.target.value })}
                     className="w-full p-2.5 bg-stone-50 border border-stone-200 rounded-xl focus:bg-white focus:outline-none"
                   />
                 </div>
 
-                <div className="md:col-span-1">
+                <div className="md:col-span-2">
                   <label className="block font-bold text-stone-700 mb-1">Destination Type</label>
                   <select
                     value={formData.destinationType || 'regular'}
