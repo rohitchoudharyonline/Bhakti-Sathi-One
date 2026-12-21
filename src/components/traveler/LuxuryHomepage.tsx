@@ -629,7 +629,7 @@ export const LuxuryHomepage: React.FC = () => {
                   Where would you like to travel next?
                 </h1>
                 <p className="text-xs sm:text-sm text-stone-600 font-semibold mt-1">
-                  Curating <b className="text-stone-900 font-extrabold">Family Vacations, Honeymoons &amp; Sacred Tours</b> across Jammu &amp; Kashmir.
+                  Curating <b className="text-stone-900 font-extrabold">Family Vacations, Honeymoons &amp; Sacred Tours</b> across Domestic &amp; International Destinations.
                 </p>
               </div>
 
@@ -637,7 +637,7 @@ export const LuxuryHomepage: React.FC = () => {
               <div className="inline-flex items-center gap-2 p-1 rounded-xl bg-[#FDF2F2]/95 backdrop-blur-xs border border-[#9b0000]/30 text-xs font-bold shrink-0 self-start md:self-auto shadow-2xs">
                 <span className="px-3 py-1.5 rounded-lg bg-[#9b0000] text-white font-black inline-flex items-center gap-1.5 shadow-xs">
                   <ShieldCheck className="w-4 h-4 text-white" />
-                  Jammu &amp; Kashmir Tour Experts
+                  Domestic &amp; International Tour Experts
                 </span>
               </div>
             </div>
