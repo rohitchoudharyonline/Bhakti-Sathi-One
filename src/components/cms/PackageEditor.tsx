@@ -357,7 +357,7 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
         name: 'Grand Royal Resort & Spa',
         propertyType: 'hotel' as const,
         location: 'City Center / Riverfront',
-        roomType: 'Deluxe Premier Suite with View',
+        roomType: '',
         nights: 4,
         image: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=600&q=80',
         amenities: ['Free WiFi', 'Swimming Pool', 'Buffet Breakfast', 'Spa & Fitness Center'],
@@ -659,7 +659,7 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
       propertyType: 'hotel',
       city: destination || 'City Center',
       location: destination || 'City Center',
-      roomType: 'Deluxe Room with Breakfast',
+      roomType: '',
       nights: 2,
       image: '',
       amenities: ['Free WiFi', 'Breakfast Included', 'Swimming Pool'],
@@ -687,10 +687,7 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
       starRating: targetStar,
       city: firstDayLoc,
       location: firstDayLoc,
-      roomType:
-        propertyType === 'houseboat'
-          ? 'Heritage Houseboat Room'
-          : 'Deluxe Room with Breakfast',
+      roomType: '',
       nights: 1,
       assignedNights: [firstFreeNight],
       image: '',
@@ -775,7 +772,7 @@ export const PackageEditor: React.FC<PackageEditorProps> = ({
         starRating: normalizedStar,
         city: data.city || data.location || destination || 'City Center',
         location: data.location || destination || 'City Center',
-        roomType: 'Deluxe Room with View',
+        roomType: '',
         nights: 2,
         image: data.images?.[0] || SAMPLE_COVERS[1].url,
         amenities: data.amenities?.slice(0, 4) || ['Free WiFi', 'Breakfast Included'],

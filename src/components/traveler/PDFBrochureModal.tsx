@@ -416,7 +416,7 @@ export const PDFBrochureModal: React.FC<PDFBrochureModalProps> = ({
                               </div>
                             )}
                             <div className="text-[11px] text-slate-600">
-                              {h.location || h.city || pkg.destination} • {h.roomType || 'Deluxe Room'}
+                              {h.location || h.city || pkg.destination}{h.roomType && h.roomType.trim() ? ` • ${h.roomType.trim()}` : ''}
                             </div>
                             {h.mealPlan && (
                               <div className="text-[10px] text-slate-500 font-medium">

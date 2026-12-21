@@ -268,11 +268,14 @@ export async function generateCustomItineraryPdf(data: CustomItineraryData): Pro
   const safeVehicle = data.vehicleType.length > 25 ? `${data.vehicleType.substring(0, 23)}...` : data.vehicleType;
   doc.text(safeVehicle, rightColX + 22, currentY + 22);
 
-  doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text('Meals:', rightColX + 4, currentY + 30);
-  doc.setTextColor(darkCharcoal[0], darkCharcoal[1], darkCharcoal[2]);
-  const safeMeals = data.mealPlan.length > 25 ? `${data.mealPlan.substring(0, 23)}...` : data.mealPlan;
-  doc.text(safeMeals, rightColX + 22, currentY + 30);
+  if (data.mealPlan && data.mealPlan.trim()) {
+    doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
+    doc.text('Meals:', rightColX + 4, currentY + 30);
+    doc.setTextColor(darkCharcoal[0], darkCharcoal[1], darkCharcoal[2]);
+    const trimmedMeals = data.mealPlan.trim();
+    const safeMeals = trimmedMeals.length > 25 ? `${trimmedMeals.substring(0, 23)}...` : trimmedMeals;
+    doc.text(safeMeals, rightColX + 22, currentY + 30);
+  }
 
   doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
   doc.text('Timing:', rightColX + 4, currentY + 38);
@@ -307,7 +310,7 @@ export async function generateCustomItineraryPdf(data: CustomItineraryData): Pro
         description: `Enjoy a fully customized day exploring the finest scenic spots, chauffeured private transfers, and comfortable stays curated by Holidays Hunt.`,
         activities: [],
         stayHotel: data.hotelTier,
-        meals: [data.mealPlan || 'Daily Breakfast & Dinner'],
+        meals: data.mealPlan && data.mealPlan.trim() ? [data.mealPlan.trim()] : [],
       }));
 
   for (const day of daysList) {

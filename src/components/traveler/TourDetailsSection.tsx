@@ -92,7 +92,7 @@ export const TourDetailsSection: React.FC<TourDetailsSectionProps> = ({
           categoryLabel,
           image: h.image,
           nights: h.nights || 1,
-          roomType: h.roomType || 'Deluxe Room',
+          roomType: h.roomType?.trim() || '',
           mealPlan: h.mealPlan || 'As per package inclusion',
           checkInDate: h.checkInDate,
           checkOutDate: h.checkOutDate,
@@ -145,7 +145,7 @@ export const TourDetailsSection: React.FC<TourDetailsSectionProps> = ({
               hotelName: `${currentStayName} /or similar`,
               categoryLabel: selectedCategoryLabel,
               nights: currentCount,
-              roomType: 'Deluxe Room',
+              roomType: '',
               mealPlan: 'As per package inclusion',
               amenities: ['Breakfast & Dinner', 'Free Wi-Fi', 'Hot Water', 'Clean Linen'],
             });
@@ -165,7 +165,7 @@ export const TourDetailsSection: React.FC<TourDetailsSectionProps> = ({
           hotelName: `${currentStayName} /or similar`,
           categoryLabel: selectedCategoryLabel,
           nights: currentCount,
-          roomType: 'Deluxe Room',
+          roomType: '',
           mealPlan: 'As per package inclusion',
           amenities: ['Breakfast & Dinner', 'Free Wi-Fi', 'Hot Water', 'Clean Linen'],
         });
@@ -184,7 +184,7 @@ export const TourDetailsSection: React.FC<TourDetailsSectionProps> = ({
         hotelName: 'Selected Verified Hotel / Resort /or similar',
         categoryLabel: selectedCategoryLabel,
         nights: pkg.durationNights || 4,
-        roomType: 'Deluxe Room',
+        roomType: '',
         mealPlan: 'As per package inclusion',
         amenities: ['24/7 Hot Water', 'Free Wi-Fi', 'Room Heating / Geyser', 'Breakfast & Dinner'],
       },
@@ -312,12 +312,14 @@ export const TourDetailsSection: React.FC<TourDetailsSectionProps> = ({
 
                     {/* Aligned Key-Value Specs Table */}
                     <div className="bg-stone-50/60 rounded-xl p-2.5 sm:p-3 border border-stone-200/70 divide-y divide-stone-200/60 text-xs">
-                      <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1.5 items-baseline">
-                        <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Room Type</span>
-                        <span className="font-extrabold text-stone-900 text-[11px] sm:text-xs leading-tight">
-                          {acc.roomType}
-                        </span>
-                      </div>
+                      {acc.roomType && acc.roomType.trim() && (
+                        <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1.5 items-baseline">
+                          <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Room Type</span>
+                          <span className="font-extrabold text-stone-900 text-[11px] sm:text-xs leading-tight">
+                            {acc.roomType.trim()}
+                          </span>
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1.5 items-baseline">
                         <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Meal Plan</span>

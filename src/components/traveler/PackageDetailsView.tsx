@@ -851,12 +851,14 @@ export const PackageDetailsView: React.FC<PackageDetailsViewProps> = ({ pkg, onB
                             </div>
 
                             <div className="bg-stone-50/70 rounded-xl p-2.5 sm:p-3 border border-stone-200/70 divide-y divide-stone-200/60 text-xs mt-2.5">
-                              <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1 items-baseline">
-                                <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Room Type</span>
-                                <span className="font-extrabold text-stone-900 text-[11px] sm:text-xs">
-                                  {hotel.roomType || 'Deluxe Room'}
-                                </span>
-                              </div>
+                              {hotel.roomType && hotel.roomType.trim() && (
+                                <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1 items-baseline">
+                                  <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Room Type</span>
+                                  <span className="font-extrabold text-stone-900 text-[11px] sm:text-xs">
+                                    {hotel.roomType.trim()}
+                                  </span>
+                                </div>
+                              )}
                               <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[105px_1fr] gap-2 py-1 items-baseline">
                                 <span className="text-stone-500 font-bold text-[11px] sm:text-xs">Meal Plan</span>
                                 <span className="font-extrabold text-stone-900 text-[11px] sm:text-xs">

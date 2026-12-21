@@ -347,8 +347,8 @@ export function parseHotelsTextToEntries(
           matched.assignedNights && matched.assignedNights.length > 0
             ? [...matched.assignedNights]
             : undefined,
-        roomType: matched.roomType || tierPkgConfig?.roomType || 'Deluxe Room',
-        mealPlan: matched.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
+        roomType: matched.roomType || tierPkgConfig?.roomType || '',
+        mealPlan: matched.mealPlan || tierPkgConfig?.mealPlan || '',
         starRating: star,
         amenities: matched.amenities,
       };
@@ -386,8 +386,8 @@ export function parseHotelsTextToEntries(
       alternativeHotel: altName,
       location: locPart || pkg?.destination || '',
       nights: parsedNights,
-      roomType: tierPkgConfig?.roomType || 'Deluxe Room',
-      mealPlan: tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
+      roomType: tierPkgConfig?.roomType || '',
+      mealPlan: tierPkgConfig?.mealPlan || '',
       starRating: parsedStar,
     };
   });
@@ -418,8 +418,8 @@ export function buildProposalHotelEntriesForTier(
             : Math.max(1, Number(h.nights || 1)),
         assignedNights:
           h.assignedNights && h.assignedNights.length > 0 ? [...h.assignedNights] : undefined,
-        roomType: h.roomType || tierPkgConfig?.roomType || 'Deluxe Room',
-        mealPlan: h.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
+        roomType: h.roomType || tierPkgConfig?.roomType || '',
+        mealPlan: h.mealPlan || tierPkgConfig?.mealPlan || '',
         starRating: normalizeHotelStar(h.starRating) || opt?.starRating || undefined,
         amenities: h.amenities,
       })),
@@ -451,8 +451,8 @@ export function buildProposalHotelEntriesForTier(
         alternativeHotel: '',
         location: (h.location || h.city || pkg?.destination || '').trim(),
         nights: Math.max(1, Number(h.nights || 1)),
-        roomType: tierPkgConfig?.roomType || h.roomType || 'Deluxe Room',
-        mealPlan: tierPkgConfig?.mealPlan || h.mealPlan || 'Daily Breakfast & Dinner Included',
+        roomType: tierPkgConfig?.roomType || h.roomType || '',
+        mealPlan: tierPkgConfig?.mealPlan || h.mealPlan || '',
         starRating: opt?.starRating || undefined,
       })),
       maxTourNights
@@ -469,8 +469,8 @@ export function buildProposalHotelEntriesForTier(
       location: pkg?.destination || '',
       nights: fallbackNights,
       assignedNights: Array.from({ length: fallbackNights }, (_, i) => i + 1),
-      roomType: tierPkgConfig?.roomType || 'Deluxe Room',
-      mealPlan: tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included',
+      roomType: tierPkgConfig?.roomType || '',
+      mealPlan: tierPkgConfig?.mealPlan || '',
       starRating: opt?.starRating || undefined,
     },
   ];

@@ -119,6 +119,43 @@ function sec(d:jsPDF,t:string,y:number){
   d.line(28,y+4,70,y+4);
   return y+16;
 }
+
+function deriveTourMealPlan(
+  hotelMealPlan?: string,
+  tierMealPlan?: string,
+  pkg?: TourPackage | null
+): string {
+  const explicit = String(hotelMealPlan || '').trim() || String(tierMealPlan || '').trim();
+  if (explicit) return explicit;
+
+  const dayMealsSet = new Set<string>();
+  if (Array.isArray(pkg?.itinerary)) {
+    for (const day of pkg.itinerary) {
+      if (Array.isArray(day?.meals)) {
+        for (const m of day.meals) {
+          const t = String(m || '').trim();
+          if (t && !/^none$/i.test(t) && !/^no meal/i.test(t)) {
+            dayMealsSet.add(t);
+          }
+        }
+      }
+    }
+  }
+  if (dayMealsSet.size > 0) {
+    const ordered = ['Breakfast', 'Lunch', 'Dinner', 'Hi-Tea', 'Evening Snacks'];
+    const sorted = Array.from(dayMealsSet).sort((a, b) => {
+      const ia = ordered.findIndex((o) => o.toLowerCase() === a.toLowerCase());
+      const ib = ordered.findIndex((o) => o.toLowerCase() === b.toLowerCase());
+      if (ia === -1 && ib === -1) return a.localeCompare(b);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+    return sorted.join(' & ');
+  }
+
+  return '';
+}
 function card(d:jsPDF,x:number,y:number,w:number,h:number,fill=SOFT,stroke=LINE){
   // Draw extremely subtle, elegant warm-pink drop shadow
   d.setFillColor(242, 239, 235);
@@ -396,14 +433,16 @@ export async function generateQuotationPDF(inq:BookingInquiry,pkg:TourPackage|un
             entry.propertyType || detectProposalPropertyType(entry.name);
           const stayNightsText = formatAssignedNightsLabel(entry.assignedNights, entry.nights);
           const locText = clean((entry.location || destVal || '').trim());
+          const entryRoomType = clean(entry.roomType || tierPkgConfig?.roomType || '').trim();
+          const entryMealPlan = clean(deriveTourMealPlan(entry.mealPlan, tierPkgConfig?.mealPlan, pkg)).trim();
           const bulletsList = [
             `Stay Schedule: ${clean(stayNightsText)}`,
             `Location: ${locText}`,
             ...(entry.alternativeHotel && entry.alternativeHotel.trim()
               ? [`Alternative: ${clean(entry.alternativeHotel.trim())}`]
               : []),
-            `Room Type: ${clean(entry.roomType || tierPkgConfig?.roomType || 'Deluxe Room')}`,
-            `Meal Plan: ${clean(entry.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+            ...(entryRoomType ? [`Room Type: ${entryRoomType}`] : []),
+            ...(entryMealPlan ? [`Meal Plan: ${entryMealPlan}`] : []),
             ...(entry.amenities && entry.amenities.length > 0
               ? [`Amenities: ${clean(entry.amenities.join(', '))}`]
               : []),
@@ -425,12 +464,14 @@ export async function generateQuotationPDF(inq:BookingInquiry,pkg:TourPackage|un
             const propType = detectProposalPropertyType(matchedHotel.name, matchedHotel.houseboatDetails);
             const locText = getHotelLocation(matchedHotel, pkg);
             const nightsCount = matchedHotel.nights || 1;
+            const matchedRoomType = clean(matchedHotel.roomType || tierPkgConfig?.roomType || '').trim();
+            const matchedMealPlan = clean(deriveTourMealPlan(matchedHotel.mealPlan, tierPkgConfig?.mealPlan, pkg)).trim();
             const bulletsList = [
               `Stay Schedule: ${nightsCount} ${nightsCount === 1 ? 'Night' : 'Nights'}`,
               `Location: ${locText}`,
               ...(matchedHotel.alternativeHotel ? [`Alternative: ${clean(matchedHotel.alternativeHotel)}`] : []),
-              `Room Type: ${clean(matchedHotel.roomType || tierPkgConfig?.roomType || 'Deluxe Room')}`,
-              `Meal Plan: ${clean(matchedHotel.mealPlan || tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+              ...(matchedRoomType ? [`Room Type: ${matchedRoomType}`] : []),
+              ...(matchedMealPlan ? [`Meal Plan: ${matchedMealPlan}`] : []),
               ...(matchedHotel.amenities && matchedHotel.amenities.length > 0
                 ? [`Amenities: ${clean(matchedHotel.amenities.join(', '))}`]
                 : []),
@@ -466,8 +507,10 @@ export async function generateQuotationPDF(inq:BookingInquiry,pkg:TourPackage|un
           if (locPart || destVal) {
             bulletsList.push(`Location: ${clean(locPart || destVal)}`);
           }
-          bulletsList.push(`Room Type: ${clean(tierPkgConfig?.roomType || 'Deluxe Room')}`);
-          bulletsList.push(`Meal Plan: ${clean(tierPkgConfig?.mealPlan || 'Daily Breakfast & Dinner Included')}`);
+          const manualRoomType = clean(tierPkgConfig?.roomType || '').trim();
+          const manualMealPlan = clean(deriveTourMealPlan(undefined, tierPkgConfig?.mealPlan, pkg)).trim();
+          if (manualRoomType) bulletsList.push(`Room Type: ${manualRoomType}`);
+          if (manualMealPlan) bulletsList.push(`Meal Plan: ${manualMealPlan}`);
           return {
             name: clean(restPart || rawLine),
             propertyType: parsedPropType,
@@ -1577,12 +1620,12 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
     ? activeHotels.map(h => `${h.name}${h.alternativeHotel ? ` / ${h.alternativeHotel}` : ''} (${getHotelLocation(h, pkg)})`).join(', ')
     : (selectedTierObj?.hotelNames?.trim() || 'Verified Accommodations & Stays');
   const hLinesCalc = tempD.splitTextToSize(`Hotels: ${clean(hotelSummaryNamesCalc)}`, contentWidth - 52);
-  const resolvedMealPlanCalc = activeHotels[0]?.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included';
-  const mLinesCalc = tempD.splitTextToSize(`Meals: ${clean(resolvedMealPlanCalc)}`, contentWidth - 52);
+  const resolvedMealPlanCalc = deriveTourMealPlan(activeHotels[0]?.mealPlan, selectedTierObj?.mealPlan, pkg);
+  const mLinesCalc = resolvedMealPlanCalc ? tempD.splitTextToSize(`Meals: ${clean(resolvedMealPlanCalc)}`, contentWidth - 52) : [];
   const resolvedCabCalc = selectedTierObj?.cabType?.trim() || pkg.transportation;
   const hasCabCalc = Boolean(resolvedCabCalc && String(resolvedCabCalc).trim() && !/none|not included|no cab|without cab/i.test(String(resolvedCabCalc)));
   const cLinesCalc = hasCabCalc ? tempD.splitTextToSize(`Cab: ${clean(resolvedCabCalc)}`, contentWidth - 52) : [];
-  const detailsCardHCalc = 40 + 18 + (hLinesCalc.length * 14.5 + 8) + (mLinesCalc.length * 14.5 + 8) + (cLinesCalc.length > 0 ? (cLinesCalc.length * 14.5 + 8) : 0) + 14;
+  const detailsCardHCalc = 40 + 18 + (hLinesCalc.length * 14.5 + 8) + (mLinesCalc.length > 0 ? (mLinesCalc.length * 14.5 + 8) : 0) + (cLinesCalc.length > 0 ? (cLinesCalc.length * 14.5 + 8) : 0) + 14;
   calcY += 24 + detailsCardHCalc + 24; // Pricing & Inclusions card
 
   if (activeHotels.length > 0) {
@@ -1601,12 +1644,14 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
           : `${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'}`;
       const propType =
         hotel.propertyType || detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
+      const hotelRoomTypeCalc = clean(hotel.roomType || selectedTierObj?.roomType || '').trim();
+      const hotelMealPlanCalc = clean(deriveTourMealPlan(hotel.mealPlan, selectedTierObj?.mealPlan, pkg)).trim();
       const hotelBullets = [
         ...(hotel.alternativeHotel ? [`Alternative: ${clean(hotel.alternativeHotel)}`] : []),
         `Location & Stay: ${locText} (${stayLabel})`,
         ...(propType === 'houseboat' ? ['Property Type: Houseboat'] : []),
-        `Room Type: ${clean(hotel.roomType || selectedTierObj?.roomType || 'Deluxe Room')}`,
-        `Meal Plan: ${clean(hotel.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+        ...(hotelRoomTypeCalc ? [`Room Type: ${hotelRoomTypeCalc}`] : []),
+        ...(hotelMealPlanCalc ? [`Meal Plan: ${hotelMealPlanCalc}`] : []),
       ];
       if (hotel.amenities && hotel.amenities.length > 0) {
         hotelBullets.push(`Amenities: ${clean(hotel.amenities.join(', '))}`);
@@ -1630,9 +1675,11 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
     const tierNameLinesCalc = tempD.splitTextToSize(clean(selectedTierObj!.hotelNames!), contentWidth - 115);
     tempD.setFont('helvetica', 'normal');
     tempD.setFontSize(10.5);
+    const tierRoomTypeCalc = clean(selectedTierObj?.roomType || '').trim();
+    const tierMealPlanCalc = clean(deriveTourMealPlan(undefined, selectedTierObj?.mealPlan, pkg)).trim();
     const fallbackBullets = [
-      `Room Type: ${clean(selectedTierObj?.roomType || 'Deluxe Room')}`,
-      `Meal Plan: ${clean(selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+      ...(tierRoomTypeCalc ? [`Room Type: ${tierRoomTypeCalc}`] : []),
+      ...(tierMealPlanCalc ? [`Meal Plan: ${tierMealPlanCalc}`] : []),
     ];
     let bulletsH = 0;
     fallbackBullets.forEach((b) => {
@@ -1642,7 +1689,7 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
   }
 
   calcY += 24; // Inclusions header
-  const incList = pkg.inclusions && pkg.inclusions.length > 0 ? pkg.inclusions : ['Verified hotel stays with daily breakfast and dinner.', 'Private air-conditioned chauffeur vehicle.', 'Sightseeing transfers and toll taxes.'];
+  const incList = pkg.inclusions && pkg.inclusions.length > 0 ? pkg.inclusions : ['Verified hotel stays as per itinerary.', 'Private air-conditioned chauffeur vehicle.', 'Sightseeing transfers and toll taxes.'];
   const excList = pkg.exclusions && pkg.exclusions.length > 0 ? pkg.exclusions : ['Airfares or train tickets.', 'Personal expenses, tips, and laundry.', 'Adventure activity charges or monument entry fees.'];
   
   tempD.setFont('helvetica', 'normal');
@@ -1823,8 +1870,8 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
     ? activeHotels.map(h => `${h.name}${h.alternativeHotel ? ` / ${h.alternativeHotel}` : ''} (${getHotelLocation(h, pkg)})`).join(', ')
     : (selectedTierObj?.hotelNames?.trim() || 'Verified Accommodations & Stays');
   const hLines = d.splitTextToSize(`Hotels: ${clean(hotelSummaryNames)}`, contentWidth - 52);
-  const resolvedMealPlan = activeHotels[0]?.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included';
-  const mLines = d.splitTextToSize(`Meals: ${clean(resolvedMealPlan)}`, contentWidth - 52);
+  const resolvedMealPlan = deriveTourMealPlan(activeHotels[0]?.mealPlan, selectedTierObj?.mealPlan, pkg);
+  const mLines = resolvedMealPlan ? d.splitTextToSize(`Meals: ${clean(resolvedMealPlan)}`, contentWidth - 52) : [];
   
   const resolvedCab = selectedTierObj?.cabType?.trim() || pkg.transportation;
   const hasCab = Boolean(resolvedCab && String(resolvedCab).trim() && !/none|not included|no cab|without cab/i.test(String(resolvedCab)));
@@ -1832,7 +1879,7 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
   const cLines = cabText ? d.splitTextToSize(cabText, contentWidth - 52) : [];
   
   // Calculate dynamic height for details card
-  const detailsCardH = 40 + 18 + (hLines.length * 14.5 + 8) + (mLines.length * 14.5 + 8) + (cLines.length > 0 ? (cLines.length * 14.5 + 8) : 0) + 14;
+  const detailsCardH = 40 + 18 + (hLines.length * 14.5 + 8) + (mLines.length > 0 ? (mLines.length * 14.5 + 8) : 0) + (cLines.length > 0 ? (cLines.length * 14.5 + 8) : 0) + 14;
   
   const tierRawPrice = Number(selectedTierObj?.price || 0);
   const tierDiscountedPrice = Number(selectedTierObj?.discountedPrice || 0);
@@ -1868,7 +1915,7 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
   d.setFontSize(11);
   d.setTextColor(...BODY);
   let nextY = y + 56;
-  const pricingBullets = [hLines, mLines, ...(cLines.length > 0 ? [cLines] : [])];
+  const pricingBullets = [hLines, ...(mLines.length > 0 ? [mLines] : []), ...(cLines.length > 0 ? [cLines] : [])];
   pricingBullets.forEach((pLines) => {
     d.setFillColor(...GOLD);
     d.circle(margin + 22, nextY - 3.5, 2.5, 'F');
@@ -1894,12 +1941,14 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
           : `${hotel.nights || 1} ${(hotel.nights || 1) === 1 ? 'Night' : 'Nights'}`;
       const propType =
         hotel.propertyType || detectProposalPropertyType(hotel.name, hotel.houseboatDetails);
+      const hotelRoomType = clean(hotel.roomType || selectedTierObj?.roomType || '').trim();
+      const hotelMealPlan = clean(deriveTourMealPlan(hotel.mealPlan, selectedTierObj?.mealPlan, pkg)).trim();
       const hotelBullets = [
         ...(hotel.alternativeHotel ? [`Alternative: ${clean(hotel.alternativeHotel)}`] : []),
         `Location & Stay: ${locText} (${stayLabel})`,
         ...(propType === 'houseboat' ? ['Property Type: Houseboat'] : []),
-        `Room Type: ${clean(hotel.roomType || selectedTierObj?.roomType || 'Deluxe Room')}`,
-        `Meal Plan: ${clean(hotel.mealPlan || selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+        ...(hotelRoomType ? [`Room Type: ${hotelRoomType}`] : []),
+        ...(hotelMealPlan ? [`Meal Plan: ${hotelMealPlan}`] : []),
       ];
       if (hotel.amenities && hotel.amenities.length > 0) {
         hotelBullets.push(`Amenities: ${clean(hotel.amenities.join(', '))}`);
@@ -1960,9 +2009,11 @@ export async function generateTourPDF(pkg:TourPackage,a:AgencySettings,onProgres
     d.setFont('helvetica', 'bold');
     d.setFontSize(12.5);
     const tierNameLines = d.splitTextToSize(clean(selectedTierObj!.hotelNames!), contentWidth - 115);
+    const tierRoomType = clean(selectedTierObj?.roomType || '').trim();
+    const tierMealPlan = clean(deriveTourMealPlan(undefined, selectedTierObj?.mealPlan, pkg)).trim();
     const fallbackBullets = [
-      `Room Type: ${clean(selectedTierObj?.roomType || 'Deluxe Room')}`,
-      `Meal Plan: ${clean(selectedTierObj?.mealPlan || 'Daily Breakfast & Dinner Included')}`,
+      ...(tierRoomType ? [`Room Type: ${tierRoomType}`] : []),
+      ...(tierMealPlan ? [`Meal Plan: ${tierMealPlan}`] : []),
     ];
     d.setFont('helvetica', 'normal');
     d.setFontSize(10.5);
