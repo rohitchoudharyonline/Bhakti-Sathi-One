@@ -157,17 +157,52 @@ export default {
     const requireCms = async () => { const e = await cmsToken(); return e && cmsEmails.has(e.toLowerCase()) ? e.toLowerCase() : null; };
     const requireUser = async () => verifyToken(cookies(request).bs_user_session, cmsSecret);
 
-    if (pathname.startsWith('/api/') || pathname === '/sitemap.xml') {
+    const defaultIndexNowKey = 'hh8f4a2c9e7b1d6f3a0e5c8b2d4f7a91';
+    const rawWorkerIndexNowKey = String(env.INDEXNOW_KEY || '').trim();
+    const indexNowKey = /^[A-Za-z0-9-]{8,128}$/.test(rawWorkerIndexNowKey) ? rawWorkerIndexNowKey : defaultIndexNowKey;
+
+    if (
+      pathname.startsWith('/api/') ||
+      pathname === '/sitemap.xml' ||
+      pathname === '/llms.txt' ||
+      pathname === '/llms-full.txt' ||
+      pathname === '/robots.txt' ||
+      pathname === `/${indexNowKey}.txt`
+    ) {
       try {
-        // Machine-readable XML sitemap for Google Search Console and other crawlers.
-        // Keep /info/sitemap as the human-facing visual sitemap; /sitemap.xml is the actual XML sitemap.
-        if (pathname === '/sitemap.xml' && request.method === 'GET') {
-          const esc = (value: unknown) => String(value ?? '')
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+        if (pathname === `/${indexNowKey}.txt` && request.method === 'GET') {
+          return new Response(indexNowKey, {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
+          });
+        }
+
+        if (pathname === '/robots.txt' && request.method === 'GET') {
+          const robots = [
+            'User-agent: *', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Googlebot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Bingbot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: GPTBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: OAI-SearchBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: ChatGPT-User', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: ClaudeBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Claude-Web', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: PerplexityBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Google-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Applebot-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'Sitemap: https://holidayshunt.com/sitemap.xml', '',
+          ].join('\n');
+          return new Response(robots, {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+          });
+        }
+
+        const loadSeoRegistries = async () => {
           const registryIds = [
             'registry-packages', 'registry-deleted-packages', 'registry-destinations',
-            'registry-guides-v2', 'registry-custom-pages-v2', 'registry-city-pages-v1'
+            'registry-guides-v2', 'registry-custom-pages-v2', 'registry-city-pages-v1',
+            'registry-agency-settings',
           ];
           const placeholders = registryIds.map(() => '?').join(',');
           const rows = env.DB ? ((await env.DB.prepare(
@@ -177,10 +212,187 @@ export default {
           for (const row of rows) {
             try {
               const structured = row.structured_content ? JSON.parse(String(row.structured_content)) : {};
-              const raw = structured?.value;
+              const raw = structured?.value ?? structured;
               byId.set(String(row.id), typeof raw === 'string' ? JSON.parse(raw) : raw);
             } catch { byId.set(String(row.id), null); }
           }
+          return byId;
+        };
+
+        if ((pathname === '/llms.txt' || pathname === '/llms-full.txt') && request.method === 'GET') {
+          const full = pathname === '/llms-full.txt';
+          const baseUrl = 'https://holidayshunt.com';
+          const byId = await loadSeoRegistries();
+          const settings = byId.get('registry-agency-settings') || {};
+          const agencyName = text(settings?.agencyName || 'Holidays Hunt', 120);
+          const phone = text(settings?.phone || '+91 94199 15255', 60);
+          const email = text(settings?.email || 'holidayshunt@gmail.com', 120);
+
+          const deletedRaw = byId.get('registry-deleted-packages');
+          const deleted = new Set<string>(Array.isArray(deletedRaw) ? deletedRaw.map((x: any) => String(x).trim().toLowerCase()).filter(Boolean) : []);
+          const packages = (Array.isArray(byId.get('registry-packages')) ? byId.get('registry-packages') : []).filter((pkg: any) => {
+            const id = String(pkg?.id || '').trim().toLowerCase();
+            const slug = String(pkg?.slug || '').trim().toLowerCase();
+            if (!id || !slug || deleted.has(id)) return false;
+            return !pkg?.status || pkg.status === 'published';
+          });
+          const destinations = getDestinationMap(byId.get('registry-destinations'));
+          const guides = (Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : []).filter((g: any) => g?.slug && g?.status === 'published');
+          const cityPages = (Array.isArray(byId.get('registry-city-pages-v1')) ? byId.get('registry-city-pages-v1') : []).filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
+
+          const lines: string[] = [
+            `# ${agencyName}`, '',
+            `> ${agencyName} curates customized domestic, pilgrimage, and international holiday packages with verified hotels, private cab transfers, and 24/7 local ground support.`, '',
+            `- Website: ${baseUrl}/`,
+            `- Phone / WhatsApp: ${phone}`,
+            `- Email: ${email}`,
+            `- Sitemap: ${baseUrl}/sitemap.xml`,
+            `- Full AI Context: ${baseUrl}/llms-full.txt`, '',
+          ];
+          const destEntries = Object.entries(destinations);
+          if (destEntries.length > 0) {
+            lines.push('## Destinations', '');
+            for (const [slug, d] of destEntries) {
+              const scope = d?.isInternational ? 'International' : 'Domestic';
+              const best = d?.bestSeason ? ` | Best season: ${d.bestSeason}` : '';
+              lines.push(`- [${d?.name || slug}](${baseUrl}/destination/${encodeURIComponent(slug)}): ${scope}${best}`);
+            }
+            lines.push('');
+          }
+          if (packages.length > 0) {
+            lines.push('## Published Tour Packages', '');
+            for (const pkg of (full ? packages : packages.slice(0, 40))) {
+              const duration = pkg?.durationLabel || (pkg?.durationDays ? `${pkg.durationNights || Math.max(0, Number(pkg.durationDays) - 1)}N/${pkg.durationDays}D` : '');
+              const priceStr = pkg?.priceOnRequest
+                ? 'Price on Request'
+                : Number(pkg?.discountedPrice || pkg?.price || 0) > 0
+                  ? `From INR ${Number(pkg.discountedPrice || pkg.price).toLocaleString('en-IN')}`
+                  : 'Custom Quote';
+              lines.push(`- [${pkg?.title || pkg?.slug}](${baseUrl}/tours/${encodeURIComponent(String(pkg.slug).toLowerCase())}): ${[duration, priceStr, pkg?.destination || ''].filter(Boolean).join(' | ')}`);
+              if (full) {
+                const overview = String(pkg?.overview || pkg?.subtitle || '').replace(/\s+/g, ' ').trim();
+                if (overview) lines.push(`  ${overview.slice(0, 320)}`);
+              }
+            }
+            lines.push('');
+          }
+          if (guides.length > 0) {
+            lines.push('## Travel Guides & Blog', '');
+            for (const g of (full ? guides : guides.slice(0, 25))) {
+              lines.push(`- [${g?.title || g?.slug}](${baseUrl}/guide/${encodeURIComponent(g.slug)})`);
+            }
+            lines.push('');
+          }
+          if (cityPages.length > 0) {
+            lines.push(`## City Departure Pages (${cityPages.length})`, '');
+            for (const cp of (full ? cityPages : cityPages.slice(0, 50))) {
+              const slug = String(cp.slug).trim().replace(/^\/+|\/+$/g, '');
+              const desc = cp?.seo?.metaDescription ? ` — ${String(cp.seo.metaDescription).replace(/\s+/g, ' ').trim()}` : '';
+              lines.push(`- [${cp?.title || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
+            }
+            if (!full && cityPages.length > 50) {
+              lines.push(`- ...and ${cityPages.length - 50} more city departure pages listed in ${baseUrl}/llms-full.txt and ${baseUrl}/sitemap.xml`);
+            }
+            lines.push('');
+          }
+          return new Response(lines.join('\n'), {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+          });
+        }
+
+        if (pathname === '/api/indexnow/submit' && request.method === 'POST') {
+          const email = await requireCms();
+          if (!email) return json({ error: 'CMS login required.' }, 401, privateHeaders(env, request));
+          const baseUrl = 'https://holidayshunt.com';
+          const keyLocation = `${baseUrl}/${indexNowKey}.txt`;
+          const body = await request.json().catch(() => ({})) as any;
+          const rawUrls = Array.isArray(body?.urls) ? body.urls : null;
+
+          const sanitizeUrl = (u: unknown): string | null => {
+            const s = String(u || '').trim();
+            if (!s) return null;
+            try {
+              const parsed = s.startsWith('http://') || s.startsWith('https://') ? new URL(s) : new URL(s.startsWith('/') ? s : `/${s}`, baseUrl);
+              if (parsed.hostname !== 'holidayshunt.com' && parsed.hostname !== 'www.holidayshunt.com') return null;
+              return `https://holidayshunt.com${parsed.pathname}${parsed.search}`;
+            } catch { return null; }
+          };
+
+          let urlList: string[] = [];
+          if (rawUrls && rawUrls.length > 0) {
+            urlList = Array.from(new Set(rawUrls.map(sanitizeUrl).filter((x): x is string => Boolean(x))));
+          } else {
+            const byId = await loadSeoRegistries();
+            const set = new Set<string>();
+            const add = (p: string) => set.add(`${baseUrl}${p.startsWith('/') ? p : `/${p}`}`);
+            for (const p of ['/', '/tours', '/destinations', '/guide', '/reviews', '/info/about', '/info/faq', '/info/locate_us']) add(p);
+            const deletedRaw = byId.get('registry-deleted-packages');
+            const deleted = new Set<string>(Array.isArray(deletedRaw) ? deletedRaw.map((x: any) => String(x).trim().toLowerCase()).filter(Boolean) : []);
+            const packages = byId.get('registry-packages');
+            if (Array.isArray(packages)) for (const pkg of packages) {
+              const id = String(pkg?.id || '').trim().toLowerCase();
+              const slug = String(pkg?.slug || '').trim().toLowerCase();
+              if (id && slug && !deleted.has(id) && (!pkg?.status || pkg.status === 'published')) add(`/tours/${encodeURIComponent(slug)}`);
+            }
+            for (const slug of Object.keys(getDestinationMap(byId.get('registry-destinations')))) add(`/destination/${encodeURIComponent(slug)}`);
+            const guides = byId.get('registry-guides-v2');
+            if (Array.isArray(guides)) for (const g of guides) if (g?.slug && g?.status === 'published') add(`/guide/${encodeURIComponent(String(g.slug).trim())}`);
+            const customPages = byId.get('registry-custom-pages-v2');
+            if (Array.isArray(customPages)) for (const cp of customPages) if (cp?.slug && cp?.status === 'published') add(`/page/${encodeURIComponent(String(cp.slug).trim())}`);
+            const cityPages = byId.get('registry-city-pages-v1');
+            if (Array.isArray(cityPages)) for (const cp of cityPages) {
+              const slug = String(cp?.slug || '').trim().replace(/^\/+|\/+$/g, '');
+              if (slug && String(cp?.status || '').toLowerCase() === 'published') add(`/${encodeURIComponent(slug)}`);
+            }
+            urlList = Array.from(set);
+          }
+
+          if (urlList.length === 0) {
+            return json({ ok: false, submittedCount: 0, error: 'No valid holidayshunt.com URLs to submit.' }, 400, privateHeaders(env, request));
+          }
+
+          let submittedCount = 0;
+          let lastStatus = 0;
+          let batches = 0;
+          for (let i = 0; i < urlList.length; i += 10000) {
+            const chunk = urlList.slice(i, i + 10000);
+            const upstream = await fetch('https://api.indexnow.org/indexnow', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json; charset=utf-8' },
+              body: JSON.stringify({ host: 'holidayshunt.com', key: indexNowKey, keyLocation, urlList: chunk }),
+            });
+            lastStatus = upstream.status;
+            batches += 1;
+            if (upstream.status !== 200 && upstream.status !== 202) {
+              const errBody = await upstream.text().catch(() => '');
+              return json({
+                ok: false,
+                status: upstream.status,
+                submittedCount,
+                batches,
+                error: `IndexNow returned HTTP ${upstream.status}${errBody ? `: ${errBody.slice(0, 180)}` : ''}`,
+              }, 502, privateHeaders(env, request));
+            }
+            submittedCount += chunk.length;
+          }
+          return json({
+            ok: true,
+            status: lastStatus,
+            submittedCount,
+            batches,
+            keyLocation,
+            message: `Submitted ${submittedCount} URLs to IndexNow (Bing, Copilot, Yandex, Seznam, Naver).`,
+          }, 200, privateHeaders(env, request));
+        }
+
+        // Machine-readable XML sitemap for Google Search Console and other crawlers.
+        // Keep /info/sitemap as the human-facing visual sitemap; /sitemap.xml is the actual XML sitemap.
+        if (pathname === '/sitemap.xml' && request.method === 'GET') {
+          const esc = (value: unknown) => String(value ?? '')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+          const byId = await loadSeoRegistries();
 
           const urls = new Map<string, string>();
           const add = (path: string, changefreq: string, priority: string, lastmod?: string) => {
@@ -191,8 +403,8 @@ export default {
 
           const today = new Date().toISOString().slice(0, 10);
           const core = [
-            ['/', 'daily', '1.0'], ['/tours', 'weekly', '0.9'], ['/destinations', 'weekly', '0.8'],
-            ['/guide', 'weekly', '0.8'], ['/panchang', 'daily', '0.6'], ['/rashifal', 'daily', '0.6'],
+            ['/', 'daily', '1.0'], ['/tours', 'daily', '0.9'], ['/destinations', 'weekly', '0.8'],
+            ['/guide', 'weekly', '0.8'], ['/travel-blog', 'weekly', '0.8'],
             ['/reviews', 'monthly', '0.5'], ['/info/about', 'monthly', '0.5'], ['/info/locate_us', 'monthly', '0.5'],
             ['/info/faq', 'monthly', '0.5'], ['/info/careers', 'monthly', '0.4'], ['/info/terms', 'yearly', '0.3'],
             ['/info/cancellation', 'monthly', '0.3'], ['/info/privacy', 'yearly', '0.3'], ['/info/security', 'monthly', '0.4'],

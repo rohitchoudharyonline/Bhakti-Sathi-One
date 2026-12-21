@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Check,
+  AlertTriangle,
   CheckCircle2,
   Copy,
   Edit3,
@@ -9,10 +9,10 @@ import {
   FileText,
   Globe,
   Layers,
-  MapPin,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
   Trash2,
   X,
@@ -29,6 +29,7 @@ import {
   computeStartingPriceForCityPage,
   createCustomIndianCity,
   generateCityLandingPageDraft,
+  generateUniqueSeoSnippetForCity,
   slugifyCitySegment,
 } from '../../data/indianCitiesData';
 import { UniversalImageUploader } from './UniversalImageUploader';
@@ -40,6 +41,8 @@ const TEMPLATE_TOKENS = [
   '{destination}',
   '{city}',
   '{state}',
+  '{region}',
+  '{bestSeason}',
   '{airport}',
   '{airportCode}',
   '{railway}',
@@ -111,6 +114,8 @@ export const CitySeoPagesManager: React.FC = () => {
   const [bulkOgImageOverride, setBulkOgImageOverride] = useState('');
   const [bulkStatus, setBulkStatus] = useState<'published' | 'draft'>('published');
   const [overwriteExisting, setOverwriteExisting] = useState(false);
+  const [useUniqueVariations, setUseUniqueVariations] = useState(true);
+  const [isPingingIndexNow, setIsPingingIndexNow] = useState(false);
 
   // Manage & Bulk SEO tab filters
   const [manageSearch, setManageSearch] = useState('');
@@ -123,7 +128,37 @@ export const CitySeoPagesManager: React.FC = () => {
 
   const showToast = (msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice(null), 5000);
+    setTimeout(() => setNotice(null), 6500);
+  };
+
+  const pingIndexNow = async (urls?: string[], label?: string) => {
+    setIsPingingIndexNow(true);
+    try {
+      const resp = await fetch('/api/indexnow/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(urls && urls.length > 0 ? { urls } : {}),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.ok) {
+        showToast(
+          label
+            ? `${label} — IndexNow notified ${data.submittedCount} live URLs (HTTP ${data.status}).`
+            : `IndexNow submitted ${data.submittedCount} live URLs to Bing, Copilot, Yandex & AI search indexes (HTTP ${data.status}).`
+        );
+      } else {
+        showToast(
+          label
+            ? `${label} — IndexNow ping did not complete: ${data?.error || `HTTP ${resp.status}`}`
+            : `IndexNow submission failed: ${data?.error || `HTTP ${resp.status}`}`
+        );
+      }
+    } catch (err: any) {
+      showToast(`IndexNow network error: ${err?.message || 'Unable to reach /api/indexnow/submit'}`);
+    } finally {
+      setIsPingingIndexNow(false);
+    }
   };
 
   const filteredCityPicker = useMemo(() => {
@@ -225,6 +260,7 @@ export const CitySeoPagesManager: React.FC = () => {
       ogImageOverride: bulkOgImageOverride,
       status: bulkStatus,
       agencyName: agencySettings.agencyName,
+      useUniqueVariations,
     });
 
     if (rawDest && sampleDest && rawDest.slug !== sampleDest.slug) {
@@ -245,6 +281,7 @@ export const CitySeoPagesManager: React.FC = () => {
     focusKeywordTemplate,
     bulkOgImageOverride,
     bulkStatus,
+    useUniqueVariations,
     agencySettings.agencyName,
   ]);
 
@@ -274,6 +311,7 @@ export const CitySeoPagesManager: React.FC = () => {
             ogImageOverride: bulkOgImageOverride,
             status: bulkStatus,
             agencyName: agencySettings.agencyName,
+            useUniqueVariations,
           });
           // Store canonical destination registry slug for exact package matching while preserving URL slug prefix
           draft.destinationSlug = rawDest.slug;
@@ -298,6 +336,7 @@ export const CitySeoPagesManager: React.FC = () => {
           ogImageOverride: bulkOgImageOverride,
           status: bulkStatus,
           agencyName: agencySettings.agencyName,
+          useUniqueVariations,
         });
         drafts.push(draft);
       });
@@ -305,16 +344,20 @@ export const CitySeoPagesManager: React.FC = () => {
 
     const res = upsertCityPagesBulk(drafts, { overwriteExisting });
     showToast(
-      `Generated batch complete: ${res.added} created, ${res.updated} updated, ${res.skipped} kept unchanged. Saving to live site & sitemap...`
+      `Generated batch complete: ${res.added} created, ${res.updated} updated, ${res.skipped} already existed (skipped, no duplicates). Saving to live site & sitemap...`
     );
     void res.syncPromise.then((ok) => {
       if (ok) {
-        showToast(
-          `Saved & published: ${res.added} created, ${res.updated} updated. Now live for users & included in /sitemap.xml.`
-        );
+        const summary = `Saved: ${res.added} created, ${res.updated} updated, ${res.skipped} skipped (no duplicates)`;
+        if (bulkStatus === 'published' && (res.added > 0 || res.updated > 0)) {
+          const liveUrls = drafts.map((d) => `https://holidayshunt.com/${d.slug}`);
+          void pingIndexNow(liveUrls, summary);
+        } else {
+          showToast(`${summary}. Live in /sitemap.xml & /llms.txt.`);
+        }
       } else {
         showToast(
-          `Saved in browser (${res.added} created, ${res.updated} updated), but server database sync could not be confirmed. Refresh admin session if public users or /sitemap.xml need syncing.`
+          `Saved in browser (${res.added} created, ${res.updated} updated, ${res.skipped} skipped), but server database sync could not be confirmed. Refresh admin session if public users or /sitemap.xml need syncing.`
         );
       }
     });
@@ -322,7 +365,8 @@ export const CitySeoPagesManager: React.FC = () => {
   };
 
   const handlePublishAllDrafts = () => {
-    const draftIds = cityPages.filter((p) => p.status !== 'published').map((p) => p.id);
+    const draftPages = cityPages.filter((p) => p.status !== 'published');
+    const draftIds = draftPages.map((p) => p.id);
     if (draftIds.length === 0) {
       showToast('All created city pages are already published and live in /sitemap.xml.');
       return;
@@ -337,7 +381,10 @@ export const CitySeoPagesManager: React.FC = () => {
       },
       updatedAt: new Date().toISOString(),
     }));
-    showToast(`Published ${draftIds.length} city pages — now live for users & included in /sitemap.xml.`);
+    void pingIndexNow(
+      draftPages.map((p) => `https://holidayshunt.com/${p.slug}`),
+      `Published ${draftIds.length} city pages`
+    );
   };
 
   // Manage & Bulk SEO logic
@@ -381,6 +428,75 @@ export const CitySeoPagesManager: React.FC = () => {
     if (selectedPageIds.length === 0) return;
     const agency = agencySettings.agencyName || 'Holidays Hunt';
 
+    if (useUniqueVariations) {
+      const usedDescs = new Set<string>();
+      const usedTitles = new Set<string>();
+      for (const p of cityPages) {
+        if (!selectedPageIds.includes(p.id)) {
+          const d = (p.seo?.metaDescription || '').trim().toLowerCase();
+          const t = (p.seo?.metaTitle || '').trim().toLowerCase();
+          if (d) usedDescs.add(d);
+          if (t) usedTitles.add(t);
+        }
+      }
+
+      const patchById = new Map<string, CityLandingPage>();
+      for (const page of cityPages) {
+        if (!selectedPageIds.includes(page.id)) continue;
+        const city =
+          allCities.find((c) => c.slug === page.citySlug) ||
+          createCustomIndianCity(page.cityName, page.cityState);
+        const dest =
+          page.pageType === 'city-hub'
+            ? null
+            : (page.destinationSlug ? destinations?.[page.destinationSlug] || null : null);
+
+        let snippet = generateUniqueSeoSnippetForCity(city, dest, packages, agency, 0);
+        for (let offset = 1; offset <= 36; offset++) {
+          if (
+            !usedDescs.has(snippet.metaDescription.trim().toLowerCase()) &&
+            !usedTitles.has(snippet.metaTitle.trim().toLowerCase())
+          ) {
+            break;
+          }
+          snippet = generateUniqueSeoSnippetForCity(city, dest, packages, agency, offset);
+        }
+        if (usedDescs.has(snippet.metaDescription.trim().toLowerCase())) {
+          snippet = {
+            ...snippet,
+            metaDescription: clampSeoLength(
+              `${snippet.metaDescription.replace(/\.$/, '')} (${city.name}, ${city.state}).`,
+              158
+            ),
+          };
+        }
+        usedDescs.add(snippet.metaDescription.trim().toLowerCase());
+        usedTitles.add(snippet.metaTitle.trim().toLowerCase());
+
+        patchById.set(page.id, {
+          ...page,
+          subtitle: snippet.subtitle,
+          introContent: snippet.introContent,
+          seo: {
+            ...page.seo,
+            metaTitle: snippet.metaTitle,
+            metaDescription: snippet.metaDescription,
+            ogTitle: snippet.metaTitle,
+            ogDescription: snippet.metaDescription,
+            focusKeyword: snippet.focusKeyword,
+            secondaryKeywords: snippet.secondaryKeywords,
+            ogImage: bulkOgImageOverride.trim() || page.seo?.ogImage || page.heroImage,
+            canonicalUrl: `https://holidayshunt.com/${page.slug}`,
+          },
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      updateCityPagesBulk(selectedPageIds, (p) => patchById.get(p.id) || p);
+      showToast(`Generated unique anti-duplicate SEO copy for ${selectedPageIds.length} selected pages.`);
+      return;
+    }
+
     updateCityPagesBulk(selectedPageIds, (page) => {
       const city =
         allCities.find((c) => c.slug === page.citySlug) ||
@@ -392,6 +508,8 @@ export const CitySeoPagesManager: React.FC = () => {
         destination: destLabel,
         city: city.name,
         state: city.state,
+        region: city.region,
+        bestSeason: dest?.bestSeason || 'year-round',
         airport: city.airportName,
         airportCode: city.airportCode,
         railway: city.railwayStations,
@@ -415,7 +533,7 @@ export const CitySeoPagesManager: React.FC = () => {
       );
       const metaDescription = clampSeoLength(
         applyCitySeoTemplate(metaDescriptionTemplate, vars),
-        155
+        158
       );
       const focusKeyword = applyCitySeoTemplate(focusKwTpl, vars);
 
@@ -435,11 +553,96 @@ export const CitySeoPagesManager: React.FC = () => {
       };
     });
 
-    showToast(`Applied bulk SEO templates to ${selectedPageIds.length} city landing pages.`);
+    showToast(`Applied custom SEO template to ${selectedPageIds.length} city landing pages.`);
+  };
+
+  const handleFixDuplicateSeo = () => {
+    if (cityPages.length === 0) return;
+    const agency = agencySettings.agencyName || 'Holidays Hunt';
+    const descCounts = new Map<string, number>();
+    const titleCounts = new Map<string, number>();
+    for (const p of cityPages) {
+      const d = (p.seo?.metaDescription || '').trim().toLowerCase();
+      const t = (p.seo?.metaTitle || '').trim().toLowerCase();
+      if (d) descCounts.set(d, (descCounts.get(d) || 0) + 1);
+      if (t) titleCounts.set(t, (titleCounts.get(t) || 0) + 1);
+    }
+
+    const usedDescs = new Set<string>();
+    const usedTitles = new Set<string>();
+    const patches = new Map<string, CityLandingPage>();
+    const targetIds: string[] = [];
+
+    for (const p of cityPages) {
+      const d = (p.seo?.metaDescription || '').trim().toLowerCase();
+      const t = (p.seo?.metaTitle || '').trim().toLowerCase();
+      const isDupDesc = !d || (descCounts.get(d) || 0) > 1 || usedDescs.has(d);
+      const isDupTitle = !t || (titleCounts.get(t) || 0) > 1 || usedTitles.has(t);
+
+      if (!isDupDesc && !isDupTitle) {
+        usedDescs.add(d);
+        usedTitles.add(t);
+        continue;
+      }
+
+      const city =
+        allCities.find((c) => c.slug === p.citySlug) ||
+        createCustomIndianCity(p.cityName, p.cityState);
+      const dest =
+        p.pageType === 'city-hub'
+          ? null
+          : (p.destinationSlug ? destinations?.[p.destinationSlug] || null : null);
+
+      let snippet = generateUniqueSeoSnippetForCity(city, dest, packages, agency, 0);
+      for (let offset = 1; offset <= 40; offset++) {
+        const candD = snippet.metaDescription.trim().toLowerCase();
+        const candT = snippet.metaTitle.trim().toLowerCase();
+        if (!usedDescs.has(candD) && !usedTitles.has(candT)) break;
+        snippet = generateUniqueSeoSnippetForCity(city, dest, packages, agency, offset);
+      }
+      if (usedDescs.has(snippet.metaDescription.trim().toLowerCase())) {
+        snippet = {
+          ...snippet,
+          metaDescription: clampSeoLength(
+            `${snippet.metaDescription.replace(/\.$/, '')} — ${city.name}, ${city.state}.`,
+            158
+          ),
+        };
+      }
+      usedDescs.add(snippet.metaDescription.trim().toLowerCase());
+      usedTitles.add(snippet.metaTitle.trim().toLowerCase());
+
+      targetIds.push(p.id);
+      patches.set(p.id, {
+        ...p,
+        subtitle: snippet.subtitle,
+        introContent: snippet.introContent,
+        seo: {
+          ...p.seo,
+          metaTitle: snippet.metaTitle,
+          metaDescription: snippet.metaDescription,
+          ogTitle: snippet.metaTitle,
+          ogDescription: snippet.metaDescription,
+          focusKeyword: snippet.focusKeyword,
+          secondaryKeywords: snippet.secondaryKeywords,
+          canonicalUrl: `https://holidayshunt.com/${p.slug}`,
+        },
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    if (targetIds.length === 0) {
+      showToast('All city pages already have 100% unique meta titles & descriptions.');
+      return;
+    }
+
+    updateCityPagesBulk(targetIds, (p) => patches.get(p.id) || p);
+    showToast(`Fixed ${targetIds.length} duplicate/empty city pages with unique anti-duplicate SEO & AI-friendly intro copy.`);
   };
 
   const handleBulkPublishStatus = (status: 'published' | 'draft') => {
     if (selectedPageIds.length === 0) return;
+    const selectedPages = cityPages.filter((p) => selectedPageIds.includes(p.id));
     updateCityPagesBulk(selectedPageIds, (p) => ({
       ...p,
       status,
@@ -449,7 +652,14 @@ export const CitySeoPagesManager: React.FC = () => {
       },
       updatedAt: new Date().toISOString(),
     }));
-    showToast(`Updated ${selectedPageIds.length} pages to ${status.toUpperCase()}.`);
+    if (status === 'published') {
+      void pingIndexNow(
+        selectedPages.map((p) => `https://holidayshunt.com/${p.slug}`),
+        `Published ${selectedPageIds.length} pages`
+      );
+    } else {
+      showToast(`Updated ${selectedPageIds.length} pages to DRAFT.`);
+    }
   };
 
   const handleBulkDelete = () => {
@@ -480,6 +690,39 @@ export const CitySeoPagesManager: React.FC = () => {
   const draftCount = cityPages.length - publishedCount;
   const uniqueCitiesCount = new Set(cityPages.map((p) => p.citySlug)).size;
 
+  const uniquenessStats = useMemo(() => {
+    const descCounts = new Map<string, number>();
+    const titleCounts = new Map<string, number>();
+    for (const p of cityPages) {
+      const d = (p.seo?.metaDescription || '').trim().toLowerCase();
+      const t = (p.seo?.metaTitle || '').trim().toLowerCase();
+      if (d) descCounts.set(d, (descCounts.get(d) || 0) + 1);
+      if (t) titleCounts.set(t, (titleCounts.get(t) || 0) + 1);
+    }
+    const duplicateDescSet = new Set<string>();
+    for (const [k, count] of descCounts.entries()) {
+      if (count > 1) duplicateDescSet.add(k);
+    }
+    let duplicatePageCount = 0;
+    for (const p of cityPages) {
+      const d = (p.seo?.metaDescription || '').trim().toLowerCase();
+      const t = (p.seo?.metaTitle || '').trim().toLowerCase();
+      if (!d || duplicateDescSet.has(d) || (t && (titleCounts.get(t) || 0) > 1)) {
+        duplicatePageCount += 1;
+      }
+    }
+    const uniquePct =
+      cityPages.length > 0
+        ? Math.round(((cityPages.length - duplicatePageCount) / cityPages.length) * 100)
+        : 100;
+    return {
+      uniqueMetaDescCount: descCounts.size,
+      duplicatePageCount,
+      duplicateDescSet,
+      uniquePct,
+    };
+  }, [cityPages]);
+
   return (
     <div className="space-y-6">
       {notice && (
@@ -509,11 +752,11 @@ export const CitySeoPagesManager: React.FC = () => {
               Bulk City Landing Pages &amp; City SEO Studio
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 max-w-2xl">
-              Target {allCities.length}+ India main cities (Kolkata, Delhi, Mumbai, Bengaluru, Chennai, Hyderabad, Pune, Ahmedabad, Jaipur &amp; tier-2 hubs) in bulk with unique travel logistics, live packages, XML sitemap URLs, and schema markup.
+              Target {allCities.length} cities across all 28 Indian states &amp; 8 union territories with unique anti-duplicate SEO, AI-ready FAQs &amp; schema, automatic deduplication, /llms.txt, and real-time IndexNow pinging.
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 shrink-0">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
             <div className="px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200">
               <span className="text-[10px] font-bold text-stone-500 uppercase block">Published</span>
               <span className="text-lg font-black text-emerald-700 tabular-nums">{publishedCount}</span>
@@ -526,10 +769,20 @@ export const CitySeoPagesManager: React.FC = () => {
               <span className="text-[10px] font-bold text-stone-500 uppercase block">Cities Active</span>
               <span className="text-lg font-black text-[#9b0000] tabular-nums">{uniqueCitiesCount}</span>
             </div>
+            <div className="px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200">
+              <span className="text-[10px] font-bold text-stone-500 uppercase block">Unique SEO</span>
+              <span
+                className={`text-lg font-black tabular-nums ${
+                  uniquenessStats.duplicatePageCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              >
+                {uniquenessStats.uniquePct}%
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Sub-tab Switcher & Quick Publish/Sitemap Actions */}
+        {/* Sub-tab Switcher & Quick Publish / Real-Time Indexing Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -560,6 +813,16 @@ export const CitySeoPagesManager: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => void pingIndexNow()}
+              disabled={isPingingIndexNow}
+              className="px-3 py-2 rounded-xl bg-stone-900 hover:bg-black disabled:bg-stone-400 text-white text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+              title="Submit all live URLs to Bing, Copilot, Yandex, Seznam & AI search indexes via IndexNow"
+            >
+              <Send className={`w-3.5 h-3.5 ${isPingingIndexNow ? 'animate-pulse' : ''}`} />
+              <span>{isPingingIndexNow ? 'Pinging...' : 'Ping Search & AI'}</span>
+            </button>
             {draftCount > 0 && (
               <button
                 type="button"
@@ -579,13 +842,33 @@ export const CitySeoPagesManager: React.FC = () => {
               <span>/sitemap.xml</span>
               <ExternalLink className="w-3 h-3 text-stone-500" />
             </a>
+            <a
+              href="/llms.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition inline-flex items-center gap-1.5"
+              title="AI assistant catalog (ChatGPT, Claude, Perplexity)"
+            >
+              <span>/llms.txt</span>
+              <ExternalLink className="w-3 h-3 text-stone-500" />
+            </a>
+            <a
+              href="/llms-full.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition inline-flex items-center gap-1.5"
+              title="Complete AI catalog with package descriptions & FAQs"
+            >
+              <span>/llms-full.txt</span>
+              <ExternalLink className="w-3 h-3 text-stone-500" />
+            </a>
             <button
               type="button"
               onClick={() => navigateToInfoPage('sitemap')}
               className="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
             >
               <FileText className="w-3.5 h-3.5 text-[#9b0000]" />
-              <span>View Site Directory</span>
+              <span>Directory</span>
             </button>
           </div>
         </div>
@@ -938,6 +1221,22 @@ export const CitySeoPagesManager: React.FC = () => {
                 ))}
               </div>
 
+              {/* Anti-Duplicate Unique SEO Switch */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useUniqueVariations}
+                  onChange={(e) => setUseUniqueVariations(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 accent-emerald-700 cursor-pointer shrink-0"
+                />
+                <span className="text-[11px] leading-snug text-emerald-950">
+                  <span className="font-black block">Auto-Unique SEO Content (Anti-Duplicate — Recommended)</span>
+                  <span className="text-emerald-800">
+                    Generates distinct meta titles, descriptions, intros &amp; concise AI-friendly FAQs per city so Google &amp; AI apps do not treat pages as duplicates.
+                  </span>
+                </span>
+              </label>
+
               <div className="space-y-3">
                 <div>
                   <label className="text-[11px] font-bold text-stone-700 block mb-1">
@@ -954,7 +1253,7 @@ export const CitySeoPagesManager: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-bold text-stone-700">
-                      SEO Meta Title Template
+                      SEO Meta Title {useUniqueVariations ? '(Custom Fallback)' : 'Template'}
                     </label>
                     <span className="text-[10px] font-bold text-stone-500 tabular-nums">
                       Preview: {previewDraft.seo.metaTitle.length}/60 chars
@@ -964,24 +1263,26 @@ export const CitySeoPagesManager: React.FC = () => {
                     type="text"
                     value={metaTitleTemplate}
                     onChange={(e) => setMetaTitleTemplate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                    disabled={useUniqueVariations}
+                    className="w-full px-3 py-2 text-xs font-semibold bg-stone-50 disabled:opacity-60 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
                   />
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-bold text-stone-700">
-                      SEO Meta Description Template
+                      SEO Meta Description {useUniqueVariations ? '(Custom Fallback)' : 'Template'}
                     </label>
                     <span className="text-[10px] font-bold text-stone-500 tabular-nums">
-                      Preview: {previewDraft.seo.metaDescription.length}/155 chars
+                      Preview: {previewDraft.seo.metaDescription.length}/158 chars
                     </span>
                   </div>
                   <textarea
                     rows={3}
                     value={metaDescriptionTemplate}
                     onChange={(e) => setMetaDescriptionTemplate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                    disabled={useUniqueVariations}
+                    className="w-full px-3 py-2 text-xs bg-stone-50 disabled:opacity-60 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
                   />
                 </div>
 
@@ -1016,7 +1317,7 @@ export const CitySeoPagesManager: React.FC = () => {
                       onChange={(e) => setBulkStatus(e.target.value as 'published' | 'draft')}
                       className="w-full px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
                     >
-                      <option value="published">Published (Live + Sitemap)</option>
+                      <option value="published">Published (Live + Sitemap + IndexNow)</option>
                       <option value="draft">Draft (Save for Review)</option>
                     </select>
                   </div>
@@ -1029,7 +1330,7 @@ export const CitySeoPagesManager: React.FC = () => {
                       className="w-4 h-4 accent-[#9b0000] cursor-pointer"
                     />
                     <span className="text-xs font-bold text-stone-700">
-                      Overwrite existing slugs
+                      Update existing cities (never duplicates)
                     </span>
                   </label>
                 </div>
@@ -1071,6 +1372,46 @@ export const CitySeoPagesManager: React.FC = () => {
       {/* ================= TAB 2: MANAGE & BULK SEO ================= */}
       {subTab === 'manage' && (
         <div className="space-y-4">
+          {/* Anti-Duplicate SEO Health & 1-Click Fixer */}
+          {cityPages.length > 0 && (
+            <div
+              className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
+                uniquenessStats.duplicatePageCount > 0
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 text-xs">
+                {uniquenessStats.duplicatePageCount > 0 ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                )}
+                <div>
+                  <span className="font-black block">
+                    {uniquenessStats.duplicatePageCount > 0
+                      ? `${uniquenessStats.duplicatePageCount} pages share duplicate or empty meta titles/descriptions`
+                      : `All ${cityPages.length} city pages have unique meta titles & descriptions`}
+                  </span>
+                  <span className="opacity-80 tabular-nums">
+                    {uniquenessStats.uniqueMetaDescCount} unique meta descriptions · {uniquenessStats.uniquePct}% uniqueness score
+                  </span>
+                </div>
+              </div>
+
+              {uniquenessStats.duplicatePageCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleFixDuplicateSeo}
+                  className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-black transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Fix Duplicate Meta Descriptions ({uniquenessStats.duplicatePageCount})</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Filter Bar */}
           <div className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[220px]">
@@ -1202,7 +1543,7 @@ export const CitySeoPagesManager: React.FC = () => {
               <Globe className="w-10 h-10 text-stone-300 mx-auto" />
               <h3 className="text-base font-black text-stone-900">No city landing pages found</h3>
               <p className="text-xs text-stone-500 max-w-md mx-auto">
-                Use the Bulk Generator Studio tab to create city landing pages across Kolkata, Delhi, Mumbai, and 30+ major Indian cities in one click.
+                Use the Bulk Generator Studio tab to create city landing pages across all {allCities.length} Indian cities in one click with automatic duplicate protection and unique AI-friendly SEO.
               </p>
               <button
                 type="button"
@@ -1280,7 +1621,7 @@ export const CitySeoPagesManager: React.FC = () => {
                           </td>
 
                           <td className="p-3.5 align-top space-y-1">
-                            <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums">
+                            <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums flex-wrap">
                               <span
                                 className={
                                   titleLen >= 35 && titleLen <= 65
@@ -1300,6 +1641,13 @@ export const CitySeoPagesManager: React.FC = () => {
                               >
                                 Desc: {descLen}ch
                               </span>
+                              {uniquenessStats.duplicateDescSet.has(
+                                (page.seo?.metaDescription || '').trim().toLowerCase()
+                              ) && (
+                                <span className="text-[10px] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                                  Dup Meta
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-stone-500 truncate max-w-xs">
                               KW: {page.seo?.focusKeyword || '—'}

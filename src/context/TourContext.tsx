@@ -3353,12 +3353,39 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let added = 0;
     let updated = 0;
     let skipped = 0;
-    const overwrite = options.overwriteExisting ?? true;
+    const overwrite = options.overwriteExisting ?? false;
     const now = new Date().toISOString();
 
+    const normalizeSeg = (val?: string) =>
+      String(val || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
+
+    const normalizeDestGroup = (p: CityLandingPage): string => {
+      if (p.pageType === 'city-hub' || (!p.destinationSlug && !p.destinationName)) return 'city-hub';
+      const raw = normalizeSeg(p.destinationSlug || p.destinationName);
+      if (!raw) return 'city-hub';
+      if (raw.includes('kashmir')) return 'jammu-kashmir';
+      if (raw.includes('himachal')) return 'himachal-pradesh';
+      return raw;
+    };
+
+    const canonicalDestCityKey = (p: CityLandingPage): string => {
+      const cityKey = normalizeSeg(p.citySlug || p.cityName);
+      return `${normalizeDestGroup(p)}::${cityKey}`;
+    };
+
     const bySlug = new Map<string, CityLandingPage>();
+    const byDestCity = new Map<string, string>(); // canonical key -> existing slug key
     for (const existing of cityPagesRef.current) {
-      bySlug.set(existing.slug.toLowerCase(), existing);
+      const slugKey = existing.slug.toLowerCase();
+      bySlug.set(slugKey, existing);
+      const dcKey = canonicalDestCityKey(existing);
+      if (!byDestCity.has(dcKey)) {
+        byDestCity.set(dcKey, slugKey);
+      }
     }
 
     const recreatedKeys = new Set<string>();
@@ -3367,15 +3394,23 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...item,
         status: item.status === 'draft' ? 'draft' : 'published',
       };
-      const key = normalizedItem.slug.toLowerCase();
-      recreatedKeys.add(key);
-      if (normalizedItem.id) recreatedKeys.add(normalizedItem.id.toLowerCase());
-      const existing = bySlug.get(key);
-      if (existing) {
+      const slugKey = normalizedItem.slug.toLowerCase();
+      const dcKey = canonicalDestCityKey(normalizedItem);
+      const matchedSlugKey = bySlug.has(slugKey) ? slugKey : byDestCity.get(dcKey);
+      const existing = matchedSlugKey ? bySlug.get(matchedSlugKey) : undefined;
+
+      if (existing && matchedSlugKey) {
         if (overwrite) {
-          bySlug.set(key, {
+          recreatedKeys.add(matchedSlugKey);
+          recreatedKeys.add(existing.id.toLowerCase());
+          bySlug.set(matchedSlugKey, {
             ...normalizedItem,
             id: existing.id,
+            slug: existing.slug,
+            seo: {
+              ...normalizedItem.seo,
+              canonicalUrl: `https://holidayshunt.com/${existing.slug}`,
+            },
             createdAt: existing.createdAt || normalizedItem.createdAt,
             updatedAt: now,
           });
@@ -3384,14 +3419,17 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           skipped += 1;
         }
       } else {
-        bySlug.set(key, normalizedItem);
+        recreatedKeys.add(slugKey);
+        if (normalizedItem.id) recreatedKeys.add(normalizedItem.id.toLowerCase());
+        bySlug.set(slugKey, normalizedItem);
+        byDestCity.set(dcKey, slugKey);
         added += 1;
       }
     }
 
     try {
       const deleted = getDeletedItems('hh_deleted_city_page_ids');
-      if (deleted.length > 0) {
+      if (deleted.length > 0 && recreatedKeys.size > 0) {
         const remaining = deleted.filter((d) => !recreatedKeys.has(String(d).trim().toLowerCase()));
         const serializedDel = JSON.stringify(remaining);
         localStorage.setItem('hh_deleted_city_page_ids', serializedDel);

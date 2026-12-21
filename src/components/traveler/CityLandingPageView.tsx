@@ -253,6 +253,20 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
           ]),
     ];
 
+    const catalogItems = matchingPackages.slice(0, 10).map((pkg) => {
+      const priceVal = pkg.priceOnRequest
+        ? undefined
+        : Number(pkg.discountedPrice || pkg.price || 0) || undefined;
+      return {
+        '@type': 'Offer',
+        name: pkg.title,
+        url: `${origin}/tours/${encodeURIComponent(pkg.slug)}`,
+        description: String(pkg.overview || pkg.title).slice(0, 180),
+        ...(priceVal ? { priceCurrency: 'INR', price: priceVal } : {}),
+        availability: 'https://schema.org/InStock',
+      };
+    });
+
     const graphNodes: Array<Record<string, unknown>> = [
       {
         '@type': 'BreadcrumbList',
@@ -275,6 +289,41 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
           availability: 'https://schema.org/InStock',
           url: canonical,
         },
+      },
+      {
+        '@type': 'Service',
+        name: page.title,
+        serviceType: 'Tour Package & Travel Planning',
+        description: page.seo?.metaDescription || page.introContent.slice(0, 220),
+        url: canonical,
+        provider: {
+          '@type': 'TravelAgency',
+          name: agencySettings.agencyName || 'Holidays Hunt',
+          url: origin,
+        },
+        areaServed: [
+          {
+            '@type': 'City',
+            name: page.cityName,
+          },
+          ...(page.cityState
+            ? [
+                {
+                  '@type': 'State',
+                  name: page.cityState,
+                },
+              ]
+            : []),
+        ],
+        ...(catalogItems.length > 0
+          ? {
+              hasOfferCatalog: {
+                '@type': 'OfferCatalog',
+                name: `${page.title} — Featured Packages`,
+                itemListElement: catalogItems,
+              },
+            }
+          : {}),
       },
     ];
 
@@ -306,7 +355,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
         '@graph': graphNodes,
       },
     });
-  }, [page, resolvedDestination, agencySettings.agencyName, startingPrice]);
+  }, [page, resolvedDestination, agencySettings.agencyName, startingPrice, matchingPackages]);
 
   useEffect(() => {
     setHeroImageFailed(false);
