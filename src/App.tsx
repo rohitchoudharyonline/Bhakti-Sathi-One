@@ -7,7 +7,6 @@ import { TourProvider, useTours } from './context/TourContext';
 import { LuxuryHomepage } from './components/traveler/LuxuryHomepage';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { FloatingSupportWidget } from './components/common/FloatingSupportWidget';
-import { SplashScreen } from './components/common/SplashScreen';
 import { TravelerAuthSessionSync } from './components/auth/TravelerAuthSessionSync';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 
@@ -42,41 +41,6 @@ const RouteFallback = () => (
   </div>
 );
 
-const shouldShowInitialSplash = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  try {
-    // 1. If it's a browser reload/refresh, NEVER show splash
-    const navEntries = window.performance?.getEntriesByType?.('navigation');
-    if (navEntries && navEntries.length > 0) {
-      const nav = navEntries[0] as PerformanceNavigationTiming;
-      if (nav.type === 'reload') return false;
-    }
-    // Legacy fallback check for reload
-    if ((window.performance as any)?.navigation?.type === 1) {
-      return false;
-    }
-
-    // 2. If already seen in this session or device, NEVER show splash
-    if (sessionStorage.getItem('hh_splash_seen') === '1' || localStorage.getItem('hh_splash_seen') === '1') {
-      return false;
-    }
-
-    const path = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-    // 3. Never show on admin or ANY sub-page (tours, destinations, blogs, guides, panchang, etc.)
-    if (path !== '/') {
-      sessionStorage.setItem('hh_splash_seen', '1');
-      return false;
-    }
-
-    // Mark as seen immediately so any rapid refresh won't show it again
-    sessionStorage.setItem('hh_splash_seen', '1');
-    localStorage.setItem('hh_splash_seen', '1');
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const MainAppContent: React.FC = () => {
   const {
     activeView,
@@ -97,7 +61,6 @@ const MainAppContent: React.FC = () => {
     travelerUser,
     setActiveView,
   } = useTours();
-  const [showSplash, setShowSplash] = useState(() => shouldShowInitialSplash());
   const [pathname, setPathname] = useState(() => (typeof window !== 'undefined' ? window.location.pathname : '/'));
 
   useEffect(() => {
@@ -143,7 +106,6 @@ const MainAppContent: React.FC = () => {
   return (
     <>
       <TravelerAuthSessionSync />
-      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
       <div className="w-full min-h-screen bg-stone-50 text-stone-900 flex flex-col selection:bg-stone-900 selection:text-white">
         <ErrorBoundary fallbackTitle="Travel Experience Loading" fallbackMessage="There was a temporary issue loading this Holidays Hunt travel experience. Please reload to refresh the latest destinations and tour details.">
           <Suspense fallback={<RouteFallback />}>
