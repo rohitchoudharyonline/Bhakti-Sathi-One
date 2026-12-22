@@ -346,9 +346,10 @@ export const CitySeoPagesManager: React.FC = () => {
     showToast(
       `Generated batch complete: ${res.added} created, ${res.updated} updated, ${res.skipped} already existed (skipped, no duplicates). Saving to live site & sitemap...`
     );
-    void res.syncPromise.then((ok) => {
-      if (ok) {
-        const summary = `Saved: ${res.added} created, ${res.updated} updated, ${res.skipped} skipped (no duplicates)`;
+    void res.syncPromise.then((syncRes) => {
+      if (syncRes.ok) {
+        const chunkNote = syncRes.chunks > 1 ? ` in ${syncRes.chunks} chunks` : '';
+        const summary = `Saved to server${chunkNote}: ${res.added} created, ${res.updated} updated, ${res.skipped} skipped`;
         if (bulkStatus === 'published' && (res.added > 0 || res.updated > 0)) {
           const liveUrls = drafts.map((d) => `https://holidayshunt.com/${d.slug}`);
           void pingIndexNow(liveUrls, summary);
@@ -357,7 +358,7 @@ export const CitySeoPagesManager: React.FC = () => {
         }
       } else {
         showToast(
-          `Saved in browser (${res.added} created, ${res.updated} updated, ${res.skipped} skipped), but server database sync could not be confirmed. Refresh admin session if public users or /sitemap.xml need syncing.`
+          `Saved locally (${res.added} created, ${res.updated} updated), but server save failed: ${syncRes.error || 'Unknown error'}. Please retry or refresh your admin login.`
         );
       }
     });

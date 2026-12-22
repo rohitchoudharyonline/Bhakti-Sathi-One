@@ -7,7 +7,9 @@
  */
 
 import { saveAllMediaAssetsToDb } from '../utils/mediaStorage';
+import { loadCityPagesFromIdb, saveCityPagesToIdb } from '../utils/cityPagesStorage';
 import { DestinationMeta } from '../data/destinationsData';
+import type { CityLandingPage } from '../types/cms';
 
 export interface SyncedRegistryDef {
   id: string;
@@ -307,6 +309,7 @@ export function clearSharedRegistryCache() {
           reg.storageKey !== 'hh_deleted_blog_post_ids' &&
           reg.storageKey !== 'hh_deleted_blog_category_ids' &&
           reg.storageKey !== 'hh_deleted_city_page_ids' &&
+          reg.storageKey !== 'hh_city_landing_pages_v1' &&
           reg.storageKey !== 'hh_booking_inquiries_v2'
         ) {
           window.localStorage.removeItem(reg.storageKey);
@@ -415,8 +418,9 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       }
     } catch {}
 
-    // Preserve any locally created/updated city landing pages so a page reload or
-    // in-flight server sync never discards freshly generated city SEO pages.
+    // Preserve any locally created/updated city landing pages from localStorage or
+    // IndexedDB so a page reload or in-flight server sync never discards freshly
+    // generated city SEO pages (even when batches exceed localStorage 5MB quota).
     let localCityPagesForMigration: string | null = null;
     try {
       const rawCityPages = window.localStorage.getItem('hh_city_landing_pages_v1');
@@ -424,6 +428,12 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
         const parsedCityPages = JSON.parse(rawCityPages);
         if (Array.isArray(parsedCityPages) && parsedCityPages.length > 0) {
           localCityPagesForMigration = JSON.stringify(parsedCityPages);
+        }
+      }
+      if (!localCityPagesForMigration) {
+        const idbCities = await loadCityPagesFromIdb();
+        if (Array.isArray(idbCities) && idbCities.length > 0) {
+          localCityPagesForMigration = JSON.stringify(idbCities);
         }
       }
     } catch {}
@@ -890,7 +900,28 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
 
     try {
       const serverCityItem = serverItemsByKey.get('hh_city_landing_pages_v1');
-      const serverCities: any[] = serverCityItem?.value ? JSON.parse(serverCityItem.value) : [];
+      let serverCities: any[] = [];
+      if (serverCityItem?.value) {
+        try {
+          const parsedServerCity = JSON.parse(serverCityItem.value);
+          if (Array.isArray(parsedServerCity)) {
+            serverCities = parsedServerCity;
+          } else if (parsedServerCity && typeof parsedServerCity === 'object' && parsedServerCity.__hhChunked === true) {
+            const fullRes = await fetch('/api/city-pages?_nocache=' + Date.now(), {
+              credentials: 'include',
+              cache: 'no-store',
+              headers: { Accept: 'application/json' },
+            }).catch(() => null);
+            if (fullRes && fullRes.ok) {
+              const fullJson = await fullRes.json().catch(() => null);
+              if (Array.isArray(fullJson?.data)) {
+                serverCities = fullJson.data;
+              }
+            }
+          }
+        } catch {}
+      }
+
       const localCities: any[] = localCityPagesForMigration ? JSON.parse(localCityPagesForMigration) : [];
       const bySlug = new Map<string, any>();
 
@@ -925,6 +956,8 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
 
       if (bySlug.size > 0 || serverCityItem) {
         const mergedArray = Array.from(bySlug.values());
+        // Always persist full merged list to IndexedDB (unlimited quota)
+        void saveCityPagesToIdb(mergedArray as CityLandingPage[]);
         serverItemsByKey.set('hh_city_landing_pages_v1', {
           id: 'registry-city-pages-v1',
           storageKey: 'hh_city_landing_pages_v1',
@@ -939,10 +972,25 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       for (const [key, item] of serverItemsByKey) {
         try {
           // Server is authoritative source of truth: write server confirmed data
-          window.localStorage.setItem(key, item.value);
+          // For city pages, never let localStorage QuotaExceededError erase an existing cache
+          if (key === 'hh_city_landing_pages_v1') {
+            try {
+              const parsedCities = JSON.parse(item.value);
+              if (Array.isArray(parsedCities)) {
+                void saveCityPagesToIdb(parsedCities as CityLandingPage[]);
+              }
+            } catch {}
+            try {
+              window.localStorage.setItem(key, item.value);
+            } catch (cityQuotaErr) {
+              console.warn('[ContentSync] City pages exceeded localStorage quota; stored in IndexedDB instead.', cityQuotaErr);
+            }
+          } else {
+            window.localStorage.setItem(key, item.value);
+          }
           const timestamp = item.updatedAt ? new Date(item.updatedAt).getTime() : Date.now();
           lastSyncedTimestamps.set(key, timestamp);
-          window.localStorage.setItem(`_sync_time_${key}`, String(timestamp));
+          try { window.localStorage.setItem(`_sync_time_${key}`, String(timestamp)); } catch {}
 
           // Also populate IndexedDB media storage if media assets are hydrated
           if (key === 'hh_media_assets_v2' || key === 'hh_media_assets_v1') {
@@ -1044,6 +1092,207 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
   }
 }
 
+const CITY_PAGES_CHUNK_PREFIX = 'registry-city-pages-chunk-';
+const CITY_PAGES_CHUNK_MAX_BYTES = 180_000; // safely below Cloudflare D1 row/param limits
+
+function buildSyncHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  };
+  const token = typeof window !== 'undefined' ? window.localStorage.getItem('bs_cms_session_token') : null;
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+    headers['X-CMS-Token'] = token;
+  }
+  return headers;
+}
+
+async function upsertContentRecord(
+  id: string,
+  payload: Record<string, unknown>,
+  headers: Record<string, string>
+): Promise<{ ok: boolean; status: number; error?: string }> {
+  const putRes = await fetch(`/api/contents/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    credentials: 'include',
+    cache: 'no-store',
+    headers,
+    body: JSON.stringify(payload),
+  }).catch(() => null);
+
+  if (putRes && putRes.ok) return { ok: true, status: putRes.status };
+
+  if (!putRes || putRes.status === 404) {
+    const postRes = await fetch('/api/contents', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+      body: JSON.stringify(payload),
+    }).catch(() => null);
+    if (postRes && postRes.ok) return { ok: true, status: postRes.status };
+    const errText = postRes ? await postRes.text().catch(() => '') : '';
+    return {
+      ok: false,
+      status: postRes?.status || 0,
+      error: postRes?.status === 401
+        ? 'CMS session expired. Please log out and log in again.'
+        : (errText.slice(0, 140) || `HTTP ${postRes?.status || 'network error'}`),
+    };
+  }
+
+  const errText = await putRes.text().catch(() => '');
+  return {
+    ok: false,
+    status: putRes.status,
+    error: putRes.status === 401
+      ? 'CMS session expired. Please log out and log in again.'
+      : (errText.slice(0, 140) || `HTTP ${putRes.status}`),
+  };
+}
+
+let inFlightCityPush: Promise<{ ok: boolean; chunks: number; error?: string }> | null = null;
+let queuedCityPages: CityLandingPage[] | null = null;
+
+/**
+ * Safely persists any number of city landing pages (10, 309, 2,000+) to server D1
+ * by automatically splitting large arrays into <=180KB chunks plus a tiny manifest
+ * in `registry-city-pages-v1`. Always saves to IndexedDB first as local backup.
+ */
+export async function syncCityPagesToServer(
+  pages: CityLandingPage[]
+): Promise<{ ok: boolean; chunks: number; error?: string }> {
+  if (typeof window === 'undefined') return { ok: false, chunks: 0, error: 'Browser unavailable' };
+  void saveCityPagesToIdb(pages);
+
+  if (inFlightCityPush) {
+    queuedCityPages = pages;
+    return inFlightCityPush;
+  }
+
+  const runPush = async (items: CityLandingPage[]): Promise<{ ok: boolean; chunks: number; error?: string }> => {
+    const headers = buildSyncHeaders();
+    const nowIso = new Date().toISOString();
+    const fullSerialized = JSON.stringify(items);
+
+    // Small list fits comfortably in a single record (backward compatible)
+    if (fullSerialized.length <= CITY_PAGES_CHUNK_MAX_BYTES) {
+      const payload = {
+        id: 'registry-city-pages-v1',
+        content_type: 'shared_local_state',
+        title: 'City SEO Landing Pages Registry',
+        slug: 'hh_city_landing_pages_v1',
+        status: 'published',
+        structured_content: {
+          storageKey: 'hh_city_landing_pages_v1',
+          value: fullSerialized,
+          updatedAt: nowIso,
+        },
+      };
+      const res = await upsertContentRecord('registry-city-pages-v1', payload, headers);
+      if (res.ok) {
+        const now = Date.now();
+        lastSyncedTimestamps.set('hh_city_landing_pages_v1', now);
+        try { window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(now)); } catch {}
+      }
+      return { ok: res.ok, chunks: res.ok ? 1 : 0, error: res.error };
+    }
+
+    // Large list: split cleanly into <= 180 KB JSON chunks
+    const chunks: CityLandingPage[][] = [];
+    let currentChunk: CityLandingPage[] = [];
+    let currentBytes = 2; // "[]"
+    for (const item of items) {
+      const itemLen = JSON.stringify(item).length + 1;
+      if (currentChunk.length > 0 && currentBytes + itemLen > CITY_PAGES_CHUNK_MAX_BYTES) {
+        chunks.push(currentChunk);
+        currentChunk = [];
+        currentBytes = 2;
+      }
+      currentChunk.push(item);
+      currentBytes += itemLen;
+    }
+    if (currentChunk.length > 0) chunks.push(currentChunk);
+
+    // Upload all chunks first so the manifest never points to missing chunks
+    for (let i = 0; i < chunks.length; i++) {
+      const chunkId = `${CITY_PAGES_CHUNK_PREFIX}${i}`;
+      const chunkPayload = {
+        id: chunkId,
+        content_type: 'city_pages_chunk',
+        title: `City SEO Pages Chunk ${i + 1}/${chunks.length}`,
+        slug: chunkId,
+        status: 'published',
+        structured_content: {
+          storageKey: chunkId,
+          value: JSON.stringify(chunks[i]),
+          updatedAt: nowIso,
+        },
+      };
+      const res = await upsertContentRecord(chunkId, chunkPayload, headers);
+      if (!res.ok) {
+        return {
+          ok: false,
+          chunks: i,
+          error: `Chunk ${i + 1}/${chunks.length} failed: ${res.error || `HTTP ${res.status}`}`,
+        };
+      }
+    }
+
+    // Update manifest pointer in registry-city-pages-v1
+    const manifest = {
+      __hhChunked: true,
+      version: 2,
+      chunkCount: chunks.length,
+      totalCount: items.length,
+      chunkPrefix: CITY_PAGES_CHUNK_PREFIX,
+      updatedAt: nowIso,
+    };
+    const manifestPayload = {
+      id: 'registry-city-pages-v1',
+      content_type: 'shared_local_state',
+      title: 'City SEO Landing Pages Registry',
+      slug: 'hh_city_landing_pages_v1',
+      status: 'published',
+      structured_content: {
+        storageKey: 'hh_city_landing_pages_v1',
+        value: JSON.stringify(manifest),
+        updatedAt: nowIso,
+      },
+    };
+    const manifestRes = await upsertContentRecord('registry-city-pages-v1', manifestPayload, headers);
+    if (!manifestRes.ok) {
+      return {
+        ok: false,
+        chunks: chunks.length,
+        error: `Manifest update failed: ${manifestRes.error || `HTTP ${manifestRes.status}`}`,
+      };
+    }
+
+    const now = Date.now();
+    lastSyncedTimestamps.set('hh_city_landing_pages_v1', now);
+    try { window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(now)); } catch {}
+    return { ok: true, chunks: chunks.length };
+  };
+
+  const promise = (async () => {
+    try {
+      return await runPush(pages);
+    } finally {
+      inFlightCityPush = null;
+      if (queuedCityPages) {
+        const next = queuedCityPages;
+        queuedCityPages = null;
+        void syncCityPagesToServer(next);
+      }
+    }
+  })();
+
+  inFlightCityPush = promise;
+  return promise;
+}
+
 /**
  * Pushes a single registry's value to D1 server.
  * Uses PUT for existing records, falling back to POST if not yet created.
@@ -1055,6 +1304,23 @@ export async function syncRegistryToServer(
 ): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   if (!SHARED_STORAGE_KEYS.has(key)) return false;
+
+  // Always route city landing pages through chunked D1 uploader so 300–5,000+ pages never fail
+  if (key === 'hh_city_landing_pages_v1') {
+    if (isHydrating) {
+      pendingSyncQueue.set(key, { value, options });
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        const res = await syncCityPagesToServer(parsed as CityLandingPage[]);
+        return res.ok;
+      }
+    } catch {}
+    return false;
+  }
+
   // A CMS edit can happen while the initial authoritative hydration is still
   // running. Never drop that write: queue the latest value and flush it as soon
   // as hydration finishes.

@@ -31,7 +31,8 @@ import { DEFAULT_PAGE_SEO_CONFIGS } from '../data/defaultPageSeoData';
 import { DEFAULT_PUSH_NOTIFICATIONS, DEFAULT_PUSH_SUBSCRIBERS, DEFAULT_PUSH_SETTINGS } from '../data/defaultPushData';
 import { DEFAULT_TEMPLES_DATA, TemplePlace } from '../data/templesData';
 import { initMediaStorage, saveMediaAssetToDb, saveAllMediaAssetsToDb, deleteMediaAssetFromDb } from '../utils/mediaStorage';
-import { fetchDestinationsFromServer, saveDestinationToServer, deleteDestinationFromServer, loadAuthoritativeServerContent, syncRegistryToServer, markTourPackagesPendingSync, clearPendingTourSyncIds } from '../services/contentSyncService';
+import { loadCityPagesFromIdb, saveCityPagesToIdb } from '../utils/cityPagesStorage';
+import { fetchDestinationsFromServer, saveDestinationToServer, deleteDestinationFromServer, loadAuthoritativeServerContent, syncRegistryToServer, syncCityPagesToServer, markTourPackagesPendingSync, clearPendingTourSyncIds } from '../services/contentSyncService';
 
 export interface SystemSearchParams {
   destinationSlug?: string;
@@ -195,7 +196,7 @@ interface TourContextType {
 
   // Programmatic City SEO Landing Pages (Bulk & Individual CRUD)
   cityPages: CityLandingPage[];
-  upsertCityPagesBulk: (pages: CityLandingPage[], options?: { overwriteExisting?: boolean }) => { added: number; updated: number; skipped: number; syncPromise: Promise<boolean> };
+  upsertCityPagesBulk: (pages: CityLandingPage[], options?: { overwriteExisting?: boolean }) => { added: number; updated: number; skipped: number; syncPromise: Promise<{ ok: boolean; chunks: number; error?: string }> };
   updateCityPage: (updatedPage: CityLandingPage) => void;
   updateCityPagesBulk: (ids: string[], patchFn: (page: CityLandingPage) => CityLandingPage) => void;
   deleteCityPage: (id: string) => void;
@@ -1994,6 +1995,8 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [customPages]);
 
   useEffect(() => {
+    if (cityPages.length === 0) return;
+    void saveCityPagesToIdb(cityPages);
     try {
       localStorage.setItem(STORAGE_KEYS.CITY_PAGES, JSON.stringify(cityPages));
     } catch {}
@@ -2095,26 +2098,39 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }));
           }
         }
-        const cp = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
-        if (cp) {
-          const parsed = JSON.parse(cp);
-          if (Array.isArray(parsed)) {
-            const deletedCity = new Set(getDeletedItems('hh_deleted_city_page_ids').map((id) => String(id).trim().toLowerCase()));
-            const activeCities = parsed.filter((item: CityLandingPage) => {
-              const id = String(item?.id || '').trim().toLowerCase();
-              const slug = String(item?.slug || '').trim().toLowerCase();
-              return Boolean(slug) && !deletedCity.has(slug) && (!id || !deletedCity.has(id));
-            });
-            cityPagesRef.current = activeCities;
-            setCityPages(activeCities);
-            if (typeof window !== 'undefined') {
-              const pathSeg = decodeURIComponent(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
-              if (pathSeg && pathSeg !== 'admin-rudra-0712') {
-                const matched = activeCities.find((item) => item.slug.toLowerCase() === pathSeg);
-                if (matched) setActiveCityPageSlug(matched.slug);
-              }
+        const applyLoadedCities = (parsed: CityLandingPage[]) => {
+          const deletedCity = new Set(getDeletedItems('hh_deleted_city_page_ids').map((id) => String(id).trim().toLowerCase()));
+          const activeCities = parsed.filter((item: CityLandingPage) => {
+            const id = String(item?.id || '').trim().toLowerCase();
+            const slug = String(item?.slug || '').trim().toLowerCase();
+            return Boolean(slug) && !deletedCity.has(slug) && (!id || !deletedCity.has(id));
+          });
+          cityPagesRef.current = activeCities;
+          setCityPages(activeCities);
+          if (typeof window !== 'undefined') {
+            const pathSeg = decodeURIComponent(window.location.pathname || '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+            if (pathSeg && pathSeg !== 'admin-rudra-0712') {
+              const matched = activeCities.find((item) => item.slug.toLowerCase() === pathSeg);
+              if (matched) setActiveCityPageSlug(matched.slug);
             }
           }
+        };
+
+        const cp = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
+        let appliedCities = false;
+        if (cp) {
+          const parsed = JSON.parse(cp);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            applyLoadedCities(parsed);
+            appliedCities = true;
+          }
+        }
+        if (!appliedCities) {
+          void loadCityPagesFromIdb().then((idbCities) => {
+            if (Array.isArray(idbCities) && idbCities.length > 0 && cityPagesRef.current.length === 0) {
+              applyLoadedCities(idbCities);
+            }
+          });
         }
       } catch {}
     });
@@ -2306,7 +2322,17 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const cityPagesRaw = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
         if (cityPagesRaw) {
           const parsed = JSON.parse(cityPagesRaw);
-          if (Array.isArray(parsed)) setCityPages(parsed);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            cityPagesRef.current = parsed;
+            setCityPages(parsed);
+          }
+        } else {
+          void loadCityPagesFromIdb().then((idbCities) => {
+            if (Array.isArray(idbCities) && idbCities.length > 0) {
+              cityPagesRef.current = idbCities;
+              setCityPages(idbCities);
+            }
+          });
         }
         const s = localStorage.getItem(STORAGE_KEYS.PAGE_SEO_CONFIGS);
         if (s) {
@@ -3334,16 +3360,19 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Programmatic City SEO Landing Pages Operations (Bulk & Individual)
-  const commitCityPagesState = (next: CityLandingPage[]): Promise<boolean> => {
+  const commitCityPagesState = (next: CityLandingPage[]): Promise<{ ok: boolean; chunks: number; error?: string }> => {
     cityPagesRef.current = next;
     setCityPages(next);
+    // 1. Always save full list to IndexedDB (handles 10,000+ pages with no 5MB quota limit)
+    void saveCityPagesToIdb(next);
+    // 2. Best-effort localStorage cache (NEVER abort server sync if quota exceeded!)
     try {
-      const serialized = JSON.stringify(next);
-      localStorage.setItem(STORAGE_KEYS.CITY_PAGES, serialized);
-      return syncRegistryToServer(STORAGE_KEYS.CITY_PAGES, serialized);
-    } catch {
-      return Promise.resolve(false);
+      localStorage.setItem(STORAGE_KEYS.CITY_PAGES, JSON.stringify(next));
+    } catch (quotaErr) {
+      console.warn('[TourContext] City pages exceeded localStorage quota; continuing with IndexedDB + chunked server sync.', quotaErr);
     }
+    // 3. Always push to server via automatic chunked D1 storage
+    return syncCityPagesToServer(next);
   };
 
   const upsertCityPagesBulk = (

@@ -198,6 +198,43 @@ export default {
           });
         }
 
+        const parseStoredValue = (structuredRaw: unknown): any => {
+          try {
+            const structured = structuredRaw ? JSON.parse(String(structuredRaw)) : {};
+            const raw = structured?.value ?? structured;
+            return typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch {
+            return null;
+          }
+        };
+
+        const resolveChunkedCityPages = async (manifestOrArray: any): Promise<any[]> => {
+          if (Array.isArray(manifestOrArray)) return manifestOrArray;
+          if (!env.DB || !manifestOrArray || typeof manifestOrArray !== 'object' || manifestOrArray.__hhChunked !== true) {
+            return [];
+          }
+          const prefix = String(manifestOrArray.chunkPrefix || 'registry-city-pages-chunk-');
+          const chunkCount = Math.max(0, Math.min(200, Number(manifestOrArray.chunkCount || 0)));
+          if (chunkCount === 0) return [];
+          const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
+          const merged: any[] = [];
+          // Query chunks in groups of 40 to stay safely within D1 parameter limits
+          for (let start = 0; start < chunkIds.length; start += 40) {
+            const slice = chunkIds.slice(start, start + 40);
+            const ph = slice.map(() => '?').join(',');
+            const chunkRows = ((await env.DB.prepare(
+              `SELECT id, structured_content FROM contents WHERE status=? AND id IN (${ph})`
+            ).bind('published', ...slice).all()).results || []);
+            const byChunkId = new Map<string, any>();
+            for (const cr of chunkRows) byChunkId.set(String(cr.id), parseStoredValue(cr.structured_content));
+            for (const cid of slice) {
+              const arr = byChunkId.get(cid);
+              if (Array.isArray(arr)) merged.push(...arr);
+            }
+          }
+          return merged;
+        };
+
         const loadSeoRegistries = async () => {
           const registryIds = [
             'registry-packages', 'registry-deleted-packages', 'registry-destinations',
@@ -210,14 +247,24 @@ export default {
           ).bind('published', ...registryIds).all()).results || []) : [];
           const byId = new Map<string, any>();
           for (const row of rows) {
-            try {
-              const structured = row.structured_content ? JSON.parse(String(row.structured_content)) : {};
-              const raw = structured?.value ?? structured;
-              byId.set(String(row.id), typeof raw === 'string' ? JSON.parse(raw) : raw);
-            } catch { byId.set(String(row.id), null); }
+            byId.set(String(row.id), parseStoredValue(row.structured_content));
+          }
+          const rawCity = byId.get('registry-city-pages-v1');
+          if (rawCity && typeof rawCity === 'object' && !Array.isArray(rawCity) && rawCity.__hhChunked === true) {
+            byId.set('registry-city-pages-v1', await resolveChunkedCityPages(rawCity));
           }
           return byId;
         };
+
+        if (pathname === '/api/city-pages' && request.method === 'GET') {
+          if (!env.DB) return json({ success: true, data: [], count: 0 }, 200, privateHeaders(env, request));
+          const row = await env.DB.prepare(
+            'SELECT structured_content FROM contents WHERE id=? AND status=?'
+          ).bind('registry-city-pages-v1', 'published').first();
+          const parsed = row ? parseStoredValue(row.structured_content) : null;
+          const pages = await resolveChunkedCityPages(parsed);
+          return json({ success: true, data: pages, count: pages.length }, 200, privateHeaders(env, request));
+        }
 
         if ((pathname === '/llms.txt' || pathname === '/llms-full.txt') && request.method === 'GET') {
           const full = pathname === '/llms-full.txt';
@@ -1551,7 +1598,34 @@ ${command}`;
       const guides = Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : [];
       const blogPosts = Array.isArray(byId.get('registry-blog-posts-v2')) ? byId.get('registry-blog-posts-v2') : [];
       const customPages = Array.isArray(byId.get('registry-custom-pages-v2')) ? byId.get('registry-custom-pages-v2') : [];
-      const cityPages = Array.isArray(byId.get('registry-city-pages-v1')) ? byId.get('registry-city-pages-v1') : [];
+      const rawCityRegistry = byId.get('registry-city-pages-v1');
+      let cityPages: any[] = [];
+      if (Array.isArray(rawCityRegistry)) {
+        cityPages = rawCityRegistry;
+      } else if (rawCityRegistry && typeof rawCityRegistry === 'object' && rawCityRegistry.__hhChunked === true) {
+        const prefix = String(rawCityRegistry.chunkPrefix || 'registry-city-pages-chunk-');
+        const chunkCount = Math.max(0, Math.min(200, Number(rawCityRegistry.chunkCount || 0)));
+        const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
+        for (let start = 0; start < chunkIds.length; start += 40) {
+          const slice = chunkIds.slice(start, start + 40);
+          const ph = slice.map(() => '?').join(',');
+          const chunkRows = (
+            await env.DB.prepare(
+              `SELECT id, structured_content FROM contents WHERE status=? AND id IN (${ph})`
+            )
+              .bind('published', ...slice)
+              .all()
+          ).results || [];
+          for (const cr of chunkRows) {
+            try {
+              const st = cr.structured_content ? JSON.parse(String(cr.structured_content)) : {};
+              const val = st?.value ?? st;
+              const arr = typeof val === 'string' ? JSON.parse(val) : val;
+              if (Array.isArray(arr)) cityPages.push(...arr);
+            } catch {}
+          }
+        }
+      }
 
       const slugifyTitle = (s: unknown) =>
         String(s ?? '')

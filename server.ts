@@ -1839,7 +1839,7 @@ app.get('/sitemap.xml', (_req, res) => {
     }
   }
 
-  const cityPages = parseRegistry('registry-city-pages-v1');
+  const cityPages = readServerCityPages();
   if (Array.isArray(cityPages)) {
     for (const cityPage of cityPages) {
       const slug = String(cityPage?.slug || '').trim().replace(/^\/+|\/+$/g, '');
@@ -1884,6 +1884,30 @@ const parseServerRegistry = (id: string): any => {
     return null;
   }
 };
+
+// Reads city landing pages whether stored directly in registry-city-pages-v1 or split across chunk rows.
+const readServerCityPages = (): any[] => {
+  const raw = parseServerRegistry('registry-city-pages-v1');
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object' && raw.__hhChunked === true) {
+    const prefix = String(raw.chunkPrefix || 'registry-city-pages-chunk-');
+    const chunkCount = Math.max(0, Number(raw.chunkCount || 0));
+    const merged: any[] = [];
+    for (let i = 0; i < chunkCount; i++) {
+      const chunk = parseServerRegistry(`${prefix}${i}`);
+      if (Array.isArray(chunk)) merged.push(...chunk);
+    }
+    return merged;
+  }
+  return [];
+};
+
+app.get('/api/city-pages', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  const pages = readServerCityPages();
+  return res.json({ success: true, data: pages, count: pages.length });
+});
 
 const collectLivePublishedUrls = (baseUrl = 'https://holidayshunt.com'): string[] => {
   const seen = new Set<string>();
@@ -1930,7 +1954,7 @@ const collectLivePublishedUrls = (baseUrl = 'https://holidayshunt.com'): string[
       if (slug && cp?.status === 'published') addUrl(`/page/${encodeURIComponent(slug)}`);
     }
   }
-  const cityPages = parseServerRegistry('registry-city-pages-v1');
+  const cityPages = readServerCityPages();
   if (Array.isArray(cityPages)) {
     for (const cp of cityPages) {
       const slug = String(cp?.slug || '').trim().replace(/^\/+|\/+$/g, '');
@@ -1963,7 +1987,7 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
   const destList: any[] = destsRaw && typeof destsRaw === 'object' ? (Array.isArray(destsRaw) ? destsRaw : Object.values(destsRaw)) : [];
 
   const guides = (Array.isArray(parseServerRegistry('registry-guides-v2')) ? parseServerRegistry('registry-guides-v2') : []).filter((g: any) => g?.slug && g?.status === 'published');
-  const cityPages = (Array.isArray(parseServerRegistry('registry-city-pages-v1')) ? parseServerRegistry('registry-city-pages-v1') : []).filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
+  const cityPages = readServerCityPages().filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
 
   const lines: string[] = [
     `# ${agencyName}`,
