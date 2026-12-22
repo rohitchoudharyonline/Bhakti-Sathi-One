@@ -30,7 +30,10 @@ import {
   createCustomIndianCity,
   generateCityLandingPageDraft,
   generateUniqueSeoSnippetForCity,
+  isRateFaqQuestion,
   slugifyCitySegment,
+  stripRatesFromText,
+  textContainsRate,
 } from '../../data/indianCitiesData';
 import { UniversalImageUploader } from './UniversalImageUploader';
 
@@ -46,7 +49,6 @@ const TEMPLATE_TOKENS = [
   '{airport}',
   '{airportCode}',
   '{railway}',
-  '{price}',
   '{agency}',
 ];
 
@@ -108,7 +110,7 @@ export const CitySeoPagesManager: React.FC = () => {
   const [titleTemplate, setTitleTemplate] = useState('{destination} Tour Packages from {city}');
   const [metaTitleTemplate, setMetaTitleTemplate] = useState('{destination} Tour Packages from {city} | {agency}');
   const [metaDescriptionTemplate, setMetaDescriptionTemplate] = useState(
-    'Book {destination} tour packages from {city} starting {price}. Flights from {airportCode}, trains, verified hotels & private cab with {agency}.'
+    'Book {destination} tour packages from {city}. Flights from {airportCode}, trains, verified hotels & private cab with {agency}.'
   );
   const [focusKeywordTemplate, setFocusKeywordTemplate] = useState('{destination} tour from {city}');
   const [bulkOgImageOverride, setBulkOgImageOverride] = useState('');
@@ -331,7 +333,7 @@ export const CitySeoPagesManager: React.FC = () => {
           titleTemplate: 'Holiday & Tour Packages from {city}',
           metaTitleTemplate: 'Tour Packages from {city} | {agency}',
           metaDescriptionTemplate:
-            'Book customized India tour packages from {city} starting {price}. Verified hotels, private cab transfers & 24/7 support by {agency}.',
+            'Book customized India & international tour packages from {city}. Verified hotels, private cab transfers & 24/7 support by {agency}.',
           focusKeywordTemplate: 'tour packages from {city}',
           ogImageOverride: bulkOgImageOverride,
           status: bulkStatus,
@@ -639,6 +641,54 @@ export const CitySeoPagesManager: React.FC = () => {
 
     updateCityPagesBulk(targetIds, (p) => patches.get(p.id) || p);
     showToast(`Fixed ${targetIds.length} duplicate/empty city pages with unique anti-duplicate SEO & AI-friendly intro copy.`);
+  };
+
+  const pagesWithRatesIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const p of cityPages) {
+      const hasRateInText =
+        textContainsRate(p.subtitle) ||
+        textContainsRate(p.introContent) ||
+        textContainsRate(p.seo?.metaTitle) ||
+        textContainsRate(p.seo?.metaDescription) ||
+        textContainsRate(p.seo?.ogTitle) ||
+        textContainsRate(p.seo?.ogDescription);
+      const hasRateInFaq = (p.faqs || []).some(
+        (f) => isRateFaqQuestion(f.question) || textContainsRate(f.answer)
+      );
+      if (hasRateInText || hasRateInFaq) {
+        ids.push(p.id);
+      }
+    }
+    return ids;
+  }, [cityPages]);
+
+  const handleRemoveRatesFromSavedPages = () => {
+    if (pagesWithRatesIds.length === 0) {
+      showToast('All saved city pages are already free of generic rates.');
+      return;
+    }
+    updateCityPagesBulk(pagesWithRatesIds, (p) => ({
+      ...p,
+      subtitle: stripRatesFromText(p.subtitle),
+      introContent: stripRatesFromText(p.introContent),
+      seo: {
+        ...p.seo,
+        metaTitle: stripRatesFromText(p.seo?.metaTitle),
+        metaDescription: stripRatesFromText(p.seo?.metaDescription),
+        ogTitle: stripRatesFromText(p.seo?.ogTitle),
+        ogDescription: stripRatesFromText(p.seo?.ogDescription),
+      },
+      faqs: (p.faqs || [])
+        .filter((f) => !isRateFaqQuestion(f.question))
+        .map((f) => ({
+          ...f,
+          question: stripRatesFromText(f.question),
+          answer: stripRatesFromText(f.answer),
+        })),
+      updatedAt: new Date().toISOString(),
+    }));
+    showToast(`Removed generic rates from ${pagesWithRatesIds.length} saved city pages.`);
   };
 
   const handleBulkPublishStatus = (status: 'published' | 'draft') => {
@@ -1400,16 +1450,29 @@ export const CitySeoPagesManager: React.FC = () => {
                 </div>
               </div>
 
-              {uniquenessStats.duplicatePageCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleFixDuplicateSeo}
-                  className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-black transition cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Fix Duplicate Meta Descriptions ({uniquenessStats.duplicatePageCount})</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {pagesWithRatesIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveRatesFromSavedPages}
+                    className="px-3.5 py-2 rounded-xl bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-black transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clean Rates from Saved Pages ({pagesWithRatesIds.length})</span>
+                  </button>
+                )}
+
+                {uniquenessStats.duplicatePageCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleFixDuplicateSeo}
+                    className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-black transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Fix Duplicate Meta Descriptions ({uniquenessStats.duplicatePageCount})</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

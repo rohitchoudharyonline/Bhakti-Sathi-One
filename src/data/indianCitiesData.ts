@@ -456,7 +456,7 @@ function hashSeed(input: string): number {
 
 const DEST_META_TITLE_VARIANTS = [
   '{destination} Tour Packages from {city} | {agency}',
-  '{destination} Trip from {city} – From {price} | {agency}',
+  '{destination} Trip from {city} – Custom Plans | {agency}',
   'Best {destination} Packages from {city} ({airportCode}) | {agency}',
   '{destination} Holiday Packages Ex-{city} | {agency}',
   'Custom {destination} Tour from {city} | {agency}',
@@ -474,51 +474,74 @@ const HUB_META_TITLE_VARIANTS = [
 ];
 
 const DEST_META_DESC_VARIANTS = [
-  'Plan a {destination} tour from {city} starting {price}. Fly via {airportCode} or take trains from {railway}. Verified hotels & private cab with {agency}.',
-  'Book customized {destination} packages ex-{city}, {state} from {price}. Direct assistance for {airportCode} flights, verified stays & private transfers.',
-  'Traveling from {city} to {destination}? Compare family & honeymoon itineraries from {price} with {airportCode} flight sync, hotels & cab by {agency}.',
-  'Discover {destination} from {city} ({state}) starting {price} land-only. Includes vetted hotels, private chauffeur car & 24/7 trip support from {agency}.',
-  'Affordable {destination} holiday packages for {city} travelers from {price}. Smooth rail & {airportCode} air arrival pickups, sightseeing & meals.',
-  'Escape from {city} to {destination} with tailor-made {bestSeason} plans from {price}. Private cabs, handpicked stays & instant WhatsApp quotes by {agency}.',
-  '{destination} tour packages departing {city} from {price}/person. Align check-ins with {airportCode} flights or {railway} trains via {agency}.',
-  'Explore top {destination} circuits from {city}, {state}. Packages start at {price} with private cars, trusted hotels & pure-veg meal options on request.',
-  'Your {city} to {destination} trip made simple from {price}. Curated sightseeing, airport transfers from {airportCode} arrival & dedicated {agency} desk.',
-  'Handcrafted {destination} vacations for families, couples & groups in {city} starting {price}. Book custom dates with transparent pricing at {agency}.',
-  'Seamless {destination} itineraries from {city} ({airportCode}). Land packages begin at {price} covering private vehicle, verified rooms & guided tours.',
-  'Best-value {destination} packages from {city} starting {price}. Ideal for {region} India travelers booking {bestSeason} holidays with {agency}.',
+  'Plan a custom {destination} tour from {city}. Fly via {airportCode} or take trains from {railway}. Verified hotels & private cab with {agency}.',
+  'Book customized {destination} packages ex-{city}, {state}. Direct assistance for {airportCode} flights, verified stays & private transfers.',
+  'Traveling from {city} to {destination}? Compare family & honeymoon itineraries with {airportCode} flight sync, hotels & cab by {agency}.',
+  'Discover {destination} from {city} ({state}) with tailored land packages. Includes vetted hotels, private chauffeur car & 24/7 support from {agency}.',
+  'Tailored {destination} holiday packages for {city} travelers. Smooth rail & {airportCode} air arrival pickups, sightseeing & custom meals.',
+  'Escape from {city} to {destination} with custom {bestSeason} plans. Private cabs, handpicked stays & instant WhatsApp quotes by {agency}.',
+  '{destination} tour packages departing {city}. Align check-ins with {airportCode} flights or {railway} trains via {agency}.',
+  'Explore top {destination} circuits from {city}, {state}. Private cars, trusted hotels & pure-veg meal options on request with {agency}.',
+  'Your {city} to {destination} trip made simple. Curated sightseeing, airport transfers from {airportCode} arrival & dedicated {agency} desk.',
+  'Handcrafted {destination} vacations for families, couples & groups in {city}. Request custom dates & personalized quotes at {agency}.',
+  'Seamless {destination} itineraries from {city} ({airportCode}). Custom land plans covering private vehicle, verified rooms & guided tours.',
+  'Curated {destination} packages from {city}. Ideal for {region} India travelers planning {bestSeason} holidays with {agency}.',
 ];
 
 const HUB_META_DESC_VARIANTS = [
-  'Book domestic & international tour packages from {city} starting {price}. Verified hotels, private cab transfers & {airportCode} flight sync by {agency}.',
-  'Looking for holidays from {city}, {state}? Explore Kashmir, Himachal, yatra & global trips from {price} with trusted hotels & 24/7 {agency} support.',
-  'Plan family vacations, honeymoons & pilgrimages departing {city} ({airportCode}) from {price}. Private chauffeur cars & custom itineraries with {agency}.',
-  'Travelers in {city} can compare India & international packages from {price}. Seamless transfers linked to {airportCode} flights & {railway} trains.',
-  'Customized tour agency packages ex-{city}, {state} starting {price}. Transparent quotes, verified properties & dedicated on-ground support by {agency}.',
-  'Top-rated holiday & sacred yatra circuits from {city} starting {price}. Book tailored dates for families, couples & senior citizens with {agency}.',
+  'Book domestic & international tour packages from {city}. Verified hotels, private cab transfers & {airportCode} flight sync by {agency}.',
+  'Looking for holidays from {city}, {state}? Explore Kashmir, Himachal, yatra & global trips with trusted hotels & 24/7 {agency} support.',
+  'Plan family vacations, honeymoons & pilgrimages departing {city} ({airportCode}). Private chauffeur cars & custom itineraries with {agency}.',
+  'Travelers in {city} can compare India & international packages. Seamless transfers linked to {airportCode} flights & {railway} trains.',
+  'Customized tour agency packages ex-{city}, {state}. Tailored quotes, verified properties & dedicated on-ground support by {agency}.',
+  'Top-rated holiday & sacred yatra circuits from {city}. Book tailored dates for families, couples & senior citizens with {agency}.',
 ];
 
 const DEST_INTRO_VARIANTS = [
-  'Travelers departing from {city} in {state} choose {agency} for stress-free {destination} holidays timed around flights out of {airport} ({airportCode}) and trains from {railway}. Every land package starting around {price} per person pairs inspected stays with a dedicated private cab, flexible sightseeing pace, and meal customization—whether you are planning a family vacation, honeymoon, or small-group getaway.',
-  'If you are heading to {destination} from {city}, starting with verified local logistics saves both time and cost. {agency} designs custom {destination} itineraries for {region} India guests traveling via {airportCode} or {railway}, bundling private transfers, trusted hotels, and clear inclusions from {price} per person so there are no surprises on arrival.',
-  'Looking for a reliable {destination} trip from {city} ({state})? Compare our ready-to-customize {destination} circuits starting at {price}. We coordinate pickup timing directly with your {airport} ({airportCode}) landing or rail arrival from {railway}, provide experienced local drivers, and support vegetarian, Jain, or regional meal requests throughout your stay.',
-  'From {city} to {destination}, a well-paced route makes every day memorable. {agency} specializes in tailor-made {destination} tours for couples, families, and senior travelers leaving from {airportCode} or {railway}. Browse land-only packages beginning around {price} and request an instant quote customized for your exact travel month ({bestSeason}).',
-  'Booking a {destination} tour from {city} is straightforward with transparent day-wise planning. Packages listed below start from {price} per person (land only) and are structured for smooth arrival transfers for guests originating from {city}, {state} via {airportCode} or {railway}. Upgrade hotel category, vehicle size, or extra nights anytime with {agency}.',
-  'Discover curated {destination} experiences built around {city} departure schedules. Whether you travel during {bestSeason} for peak views or prefer quieter shoulder dates, {agency} arranges vetted accommodations, private sightseeing cars, and responsive ground coordination from {price} per person—ideal for travelers coming via {airport} ({airportCode}).',
+  'Travelers departing from {city} in {state} choose {agency} for stress-free {destination} holidays timed around flights out of {airport} ({airportCode}) and trains from {railway}. Every customized land package pairs inspected stays with a dedicated private cab, flexible sightseeing pace, and meal customization—whether you are planning a family vacation, honeymoon, or small-group getaway.',
+  'If you are heading to {destination} from {city}, starting with verified local logistics saves time and effort. {agency} designs custom {destination} itineraries for {region} India guests traveling via {airportCode} or {railway}, bundling private transfers, trusted hotels, and clear inclusions tailored to your travel dates and group size.',
+  'Looking for a reliable {destination} trip from {city} ({state})? Compare our ready-to-customize {destination} circuits below. We coordinate pickup timing directly with your {airport} ({airportCode}) landing or rail arrival from {railway}, provide experienced local drivers, and support vegetarian, Jain, or regional meal requests throughout your stay.',
+  'From {city} to {destination}, a well-paced route makes every day memorable. {agency} specializes in tailor-made {destination} tours for couples, families, and senior travelers leaving from {airportCode} or {railway}. Browse the itineraries below and request a custom quote tailored for your exact travel month ({bestSeason}).',
+  'Booking a {destination} tour from {city} is straightforward with transparent day-wise planning. All itineraries below are structured for smooth arrival transfers for guests originating from {city}, {state} via {airportCode} or {railway}. Upgrade hotel category, vehicle size, or extra nights anytime with {agency}.',
+  'Discover curated {destination} experiences built around {city} departure schedules. Whether you travel during {bestSeason} for peak views or prefer quieter shoulder dates, {agency} arranges vetted accommodations, private sightseeing cars, and responsive ground coordination—ideal for travelers coming via {airport} ({airportCode}).',
 ];
 
 const HUB_INTRO_VARIANTS = [
-  'Planning your next holiday from {city} ({state})? {agency} offers customized domestic and international tour packages—covering Jammu & Kashmir, Himachal Pradesh, Ladakh, sacred yatras, and global getaways—timed smoothly around {airport} ({airportCode}) flights and {railway} train departures, with land plans starting from {price}.',
-  'Travelers across {city} and nearby {region} India districts rely on {agency} for transparent, end-to-end trip planning. Explore family vacations, honeymoon retreats, and pilgrimage circuits starting around {price} per person with verified hotels, private chauffeur vehicles, and 24/7 trip assistance.',
+  'Planning your next holiday from {city} ({state})? {agency} offers customized domestic and international tour packages—covering Jammu & Kashmir, Himachal Pradesh, Ladakh, sacred yatras, and global getaways—timed smoothly around {airport} ({airportCode}) flights and {railway} train departures.',
+  'Travelers across {city} and nearby {region} India districts rely on {agency} for transparent, end-to-end trip planning. Explore family vacations, honeymoon retreats, and pilgrimage circuits with verified hotels, private chauffeur vehicles, and 24/7 trip assistance.',
   'From quick mountain escapes to full international holidays, compare handpicked tour packages designed for guests leaving {city}, {state}. Share your travel dates from {airportCode} or {railway} to receive a personalized itinerary, hotel options, and instant WhatsApp quotation from {agency}.',
-  'Discover trusted holiday planning in {city} with {agency}. Every itinerary starting from {price} includes vetted accommodations, private local transport, and flexible meal options tailored for families, couples, and senior travelers departing via {airportCode}.',
+  'Discover trusted holiday planning in {city} with {agency}. Every custom itinerary includes vetted accommodations, private local transport, and flexible meal options tailored for families, couples, and senior travelers departing via {airportCode}.',
 ];
 
 const SUBTITLE_VARIANTS = [
   'Custom {destination} plans departing {city} ({airportCode}) with verified hotels, private cabs & 24/7 ground help.',
-  'Tailor-made {destination} itineraries for {city}, {state} travelers — transparent pricing from {price} land-only.',
+  'Tailor-made {destination} itineraries for {city}, {state} travelers — request a personalized quote anytime.',
   'Flexible family, honeymoon & group {destination} tours timed around {city} flights and train arrivals.',
   'Direct pickup, inspected stays & private chauffeur vehicles for guests traveling from {city} to {destination}.',
 ];
+
+export function stripRatesFromText(input?: string): string {
+  if (!input) return '';
+  return input
+    .replace(/\s*transparent\s+pricing\s+from\s+(?:rs\.?|inr|₹)\s*[\d,]+\s*(?:land[-\s]*only)?/gi, ' custom quotes on request')
+    .replace(/\s*[–—-]\s*from\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\s*(?:\/|\s*per\s*)person)?\+?/gi, '')
+    .replace(/\s*(?:starting\s+(?:around|from|at)|beginning\s+(?:around|from|at)|packages?\s+start\s+at|start(?:s|ing)?\s+at|from)\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\+?\s*(?:(?:\/|\s*per\s*)person)?(?:\s*\(?\s*land[-\s]*only\s*\)?)?)?/gi, '')
+    .replace(/\s*(?:rs\.?|inr|₹)\s*[\d,]+\+?(?:\s*(?:\/|\s*per\s*)person)?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,;!?])/g, '$1')
+    .replace(/\.{2,}/g, '.')
+    .trim();
+}
+
+export function textContainsRate(input?: string): boolean {
+  if (!input) return false;
+  return /(?:rs\.?|inr|₹)\s*[\d,]+/i.test(input);
+}
+
+export function isRateFaqQuestion(question?: string): boolean {
+  if (!question) return false;
+  return /starting\s+(cost|price)|how\s+much\s+does/i.test(question);
+}
 
 export interface CityLandingTemplateOptions {
   titleTemplate?: string;
@@ -714,12 +737,12 @@ export function generateCityLandingPageDraft(
   const subtitle = uniqueSeo.subtitle;
   const secondaryKeywords = uniqueSeo.secondaryKeywords;
 
-  // Direct, factual, concise Q&A pairs structured specifically for AI search citations & featured snippets
+  // Direct, factual, concise Q&A pairs structured specifically for AI search citations & featured snippets (no hardcoded generic rates)
   const faqs: Array<{ question: string; answer: string }> = dest
     ? [
         {
-          question: `What is the starting cost of a ${destLabel} tour package from ${city.name}?`,
-          answer: `Land-only ${destLabel} packages for travelers from ${city.name} start from ${priceText} per person, covering verified accommodation, private cab transfers, and planned sightseeing. Flights from ${city.airportCode} or train tickets from ${city.railwayStations} are quoted separately on actual fare.`,
+          question: `What is included in a ${destLabel} tour package from ${city.name}?`,
+          answer: `Land-only ${destLabel} packages for travelers from ${city.name} cover verified accommodation, private cab transfers, and planned sightseeing. Flights from ${city.airportCode} or train tickets from ${city.railwayStations} can be quoted separately based on your travel dates.`,
         },
         {
           question: `How do I travel from ${city.name} to ${destLabel}?`,
@@ -740,8 +763,8 @@ export function generateCityLandingPageDraft(
           answer: `Travelers from ${city.name} (${city.state}) most frequently book Jammu & Kashmir, Mata Vaishno Devi (Katra), Himachal Pradesh, Ladakh, and international holiday packages with verified hotels and private cabs.`,
         },
         {
-          question: `What is the starting price for holiday packages from ${city.name}?`,
-          answer: `Verified land packages start from ${priceText} per person excluding airfare or train fare from ${city.airportCode}. Exact rates vary by travel dates, group size, and hotel category.`,
+          question: `How can I get a custom holiday quote from ${city.name}?`,
+          answer: `Share your travel dates, group size, and preferred hotel category with ${agency} via WhatsApp or the enquiry form to receive a tailored day-wise itinerary and quotation.`,
         },
         {
           question: `Does ${agency} assist with flights and trains from ${city.name}?`,

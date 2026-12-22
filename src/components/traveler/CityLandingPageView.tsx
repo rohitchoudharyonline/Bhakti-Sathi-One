@@ -34,6 +34,7 @@ import {
   buildCityLandingPageSlug,
   generateCityLandingPageDraft,
   slugifyCitySegment,
+  stripRatesFromText,
 } from '../../data/indianCitiesData';
 import { Navbar } from '../common/Navbar';
 import { Footer } from './Footer';
@@ -267,6 +268,12 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
       };
     });
 
+    const cleanTitle = stripRatesFromText(page.seo?.metaTitle || `${page.title} | ${agencySettings.agencyName || 'Holidays Hunt'}`);
+    const cleanDesc = stripRatesFromText(page.seo?.metaDescription || page.subtitle || page.introContent.slice(0, 155));
+    const cleanFaqs = (page.faqs || []).filter(
+      (faq) => !/starting\s+(cost|price)|how\s+much\s+does/i.test(faq.question || '')
+    );
+
     const graphNodes: Array<Record<string, unknown>> = [
       {
         '@type': 'BreadcrumbList',
@@ -275,26 +282,19 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
       {
         '@type': 'TouristTrip',
         name: page.title,
-        description: page.seo?.metaDescription || page.subtitle || page.introContent,
+        description: cleanDesc,
         touristType: ['Family Travelers', 'Couples', 'Pilgrims', `Travelers from ${page.cityName}`],
         provider: {
           '@type': 'TravelAgency',
           name: agencySettings.agencyName || 'Holidays Hunt',
           url: origin,
         },
-        offers: {
-          '@type': 'Offer',
-          priceCurrency: 'INR',
-          price: startingPrice,
-          availability: 'https://schema.org/InStock',
-          url: canonical,
-        },
       },
       {
         '@type': 'Service',
         name: page.title,
         serviceType: 'Tour Package & Travel Planning',
-        description: page.seo?.metaDescription || page.introContent.slice(0, 220),
+        description: cleanDesc,
         url: canonical,
         provider: {
           '@type': 'TravelAgency',
@@ -327,26 +327,26 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
       },
     ];
 
-    if (page.faqs && page.faqs.length > 0) {
+    if (cleanFaqs.length > 0) {
       graphNodes.push({
         '@type': 'FAQPage',
-        mainEntity: page.faqs.map((faq) => ({
+        mainEntity: cleanFaqs.map((faq) => ({
           '@type': 'Question',
           name: faq.question,
           acceptedAnswer: {
             '@type': 'Answer',
-            text: faq.answer,
+            text: stripRatesFromText(faq.answer),
           },
         })),
       });
     }
 
     updatePageSeo({
-      title: page.seo?.metaTitle || `${page.title} | ${agencySettings.agencyName || 'Holidays Hunt'}`,
-      description: page.seo?.metaDescription || page.subtitle || page.introContent.slice(0, 155),
+      title: cleanTitle,
+      description: cleanDesc,
       keywords: [page.seo?.focusKeyword, page.seo?.secondaryKeywords].filter(Boolean).join(', '),
-      ogTitle: page.seo?.ogTitle || page.seo?.metaTitle || page.title,
-      ogDescription: page.seo?.ogDescription || page.seo?.metaDescription || page.subtitle,
+      ogTitle: stripRatesFromText(page.seo?.ogTitle || cleanTitle),
+      ogDescription: stripRatesFromText(page.seo?.ogDescription || cleanDesc),
       ogImage: ogImg,
       canonicalUrl: canonical,
       noIndex: Boolean(page.seo?.noIndex) || page.status === 'draft',
@@ -355,7 +355,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
         '@graph': graphNodes,
       },
     });
-  }, [page, resolvedDestination, agencySettings.agencyName, startingPrice, matchingPackages]);
+  }, [page, resolvedDestination, agencySettings.agencyName, matchingPackages]);
 
   useEffect(() => {
     setHeroImageFailed(false);
@@ -522,20 +522,12 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
 
               {page.subtitle && (
                 <p className="text-sm text-stone-600 font-medium leading-relaxed max-w-2xl">
-                  {page.subtitle}
+                  {stripRatesFromText(page.subtitle)}
                 </p>
               )}
 
-              {/* Key Trust Strip - Unboxed typographic metadata */}
+              {/* Key Trust Strip - Unboxed typographic metadata (no generic starting rates) */}
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs font-semibold text-stone-700 border-y border-stone-100 py-2.5">
-                <div>
-                  <span className="text-stone-500">Land packages from </span>
-                  <span className="text-stone-950 font-black tabular-nums">
-                    {currency}{startingPrice.toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-stone-500"> /person</span>
-                </div>
-                <span className="text-stone-300 hidden sm:inline">·</span>
                 <div className="flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   <span>Verified Stays &amp; Private Cabs</span>
@@ -598,10 +590,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                 <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent pointer-events-none" />
                 <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between text-white text-xs">
                   <span className="font-bold">
-                    {resolvedDestination?.name || 'India & Pilgrimage'} · From {page.cityName}
-                  </span>
-                  <span className="font-black tabular-nums bg-black/60 px-2.5 py-1 rounded-md">
-                    {currency}{startingPrice.toLocaleString('en-IN')}+
+                    {resolvedDestination?.name || 'India & International'} · From {page.cityName}
                   </span>
                 </div>
               </div>
@@ -612,7 +601,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
           {page.introContent && (
             <div className="mt-6 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3.5 sm:px-5">
               <p className="text-xs sm:text-sm text-stone-700 font-medium leading-relaxed">
-                {page.introContent}
+                {stripRatesFromText(page.introContent)}
               </p>
             </div>
           )}
@@ -670,9 +659,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                       <span className="font-bold text-stone-700 group-hover:text-[#9b0000] transition truncate">
                         {matchingCityDestPage ? `From ${page.cityName}` : `Explore ${dest.name}`}
                       </span>
-                      <span className="font-black text-stone-900 tabular-nums shrink-0">
-                        {currency}{(dest.startingPrice || 6499).toLocaleString('en-IN')}+
-                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                     </div>
                   </button>
                 );
@@ -954,7 +941,9 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
               </p>
             </div>
             <div className="divide-y divide-stone-100">
-              {page.faqs.map((faq, idx) => {
+              {page.faqs
+                .filter((faq) => !/starting\s+(cost|price)|how\s+much\s+does/i.test(faq.question || ''))
+                .map((faq, idx) => {
                 const isOpen = openFaqIndex === idx;
                 return (
                   <div key={idx}>
@@ -975,7 +964,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                     </button>
                     {isOpen && (
                       <div className="px-5 pb-4 text-xs text-stone-600 leading-relaxed">
-                        {faq.answer}
+                        {stripRatesFromText(faq.answer)}
                       </div>
                     )}
                   </div>
