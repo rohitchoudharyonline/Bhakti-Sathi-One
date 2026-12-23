@@ -1755,7 +1755,7 @@ Return JSON only.`;
 });
 
 // Dynamic XML Sitemap for public search engines
-app.get('/sitemap.xml', (_req, res) => {
+app.get(/^\/sitemap\.xml\/?$/, (_req, res) => {
   const baseUrl = 'https://holidayshunt.com';
   const today = new Date().toISOString().split('T')[0];
 
@@ -1817,7 +1817,7 @@ app.get('/sitemap.xml', (_req, res) => {
     for (const d of list as any[]) {
       const slug = String(d?.slug || '').trim();
       if (!slug) continue;
-      addEntry(`/destination/${encodeURIComponent(slug)}`, 'weekly', '0.8', d?.updatedAt || today);
+      addEntry(`/destinations/${encodeURIComponent(slug)}`, 'weekly', '0.8', d?.updatedAt || today);
     }
   }
 
@@ -1826,7 +1826,7 @@ app.get('/sitemap.xml', (_req, res) => {
     for (const g of guides) {
       const slug = String(g?.slug || '').trim();
       if (!slug || g?.status !== 'published') continue;
-      addEntry(`/guide/${encodeURIComponent(slug)}`, 'weekly', '0.8', g?.updatedAt || today);
+      addEntry(`/travel-blog/${encodeURIComponent(slug)}`, 'weekly', '0.8', g?.updatedAt || today);
     }
   }
 
@@ -1937,14 +1937,14 @@ const collectLivePublishedUrls = (baseUrl = 'https://holidayshunt.com'): string[
     const list = Array.isArray(dests) ? dests : Object.values(dests);
     for (const d of list as any[]) {
       const slug = String(d?.slug || '').trim();
-      if (slug) addUrl(`/destination/${encodeURIComponent(slug)}`);
+      if (slug) addUrl(`/destinations/${encodeURIComponent(slug)}`);
     }
   }
   const guides = parseServerRegistry('registry-guides-v2');
   if (Array.isArray(guides)) {
     for (const g of guides) {
       const slug = String(g?.slug || '').trim();
-      if (slug && g?.status === 'published') addUrl(`/guide/${encodeURIComponent(slug)}`);
+      if (slug && g?.status === 'published') addUrl(`/travel-blog/${encodeURIComponent(slug)}`);
     }
   }
   const customPages = parseServerRegistry('registry-custom-pages-v2');
@@ -1989,16 +1989,42 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
   const guides = (Array.isArray(parseServerRegistry('registry-guides-v2')) ? parseServerRegistry('registry-guides-v2') : []).filter((g: any) => g?.slug && g?.status === 'published');
   const cityPages = readServerCityPages().filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
 
+  const stripGenericRates = (s: unknown): string =>
+    String(s || '')
+      .replace(/\s*transparent\s+pricing\s+from\s+(?:rs\.?|inr|₹)\s*[\d,]+\s*(?:land[-\s]*only)?/gi, ' custom quotes on request')
+      .replace(/\s*[–—-]\s*from\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\s*(?:\/|\s*per\s*)person)?\+?/gi, '')
+      .replace(/\s*(?:starting\s+(?:around|from|at)|beginning\s+(?:around|from|at)|packages?\s+start\s+at|start(?:s|ing)?\s+at|from)\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\+?\s*(?:(?:\/|\s*per\s*)person)?(?:\s*\(?\s*land[-\s]*only\s*\)?)?)?/gi, '')
+      .replace(/\s*(?:rs\.?|inr|₹)\s*[\d,]+\+?(?:\s*(?:\/|\s*per\s*)person)?/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([.,;!?])/g, '$1')
+      .replace(/\.{2,}/g, '.')
+      .trim();
+
+  const isRateQuestion = (q: unknown): boolean => /starting\s+(cost|price)|how\s+much\s+does/i.test(String(q || ''));
+
   const lines: string[] = [
     `# ${agencyName}`,
     '',
     `> ${agencyName} curates customized domestic, pilgrimage, and international holiday packages with verified hotels, private cab transfers, and 24/7 local ground support.`,
+    '> Plan family vacations, honeymoons, sacred yatras, and group tours across India and international destinations with personalized quotes.',
     '',
     `- Website: ${baseUrl}/`,
     `- Phone / WhatsApp: ${phone}`,
     `- Email: ${email}`,
     `- Sitemap: ${baseUrl}/sitemap.xml`,
     `- Full AI Context: ${baseUrl}/llms-full.txt`,
+    '',
+    '## Pages',
+    '',
+    `- [Home](${baseUrl}/): Featured domestic, pilgrimage, and international tour packages`,
+    `- [All Tour Packages](${baseUrl}/tours): Browse and filter customized holiday itineraries with day-wise plans`,
+    `- [Destinations](${baseUrl}/destinations): Explore domestic Indian and international destinations`,
+    `- [Travel Guides](${baseUrl}/guide): Destination guides, best seasons, itineraries, and travel tips`,
+    `- [Travel Blog](${baseUrl}/travel-blog): Travel stories, packing checklists, and route planning articles`,
+    `- [Traveler Reviews](${baseUrl}/reviews): Verified feedback from families, couples, and groups`,
+    `- [About Us](${baseUrl}/info/about): Who we are and how ${agencyName} plans end-to-end trips`,
+    `- [FAQs](${baseUrl}/info/faq): Common questions about bookings, customization, cabs, and support`,
+    `- [Contact & Office](${baseUrl}/info/locate_us): Reach our travel experts via phone, WhatsApp, or email`,
     '',
   ];
 
@@ -2009,7 +2035,7 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
       if (!slug) continue;
       const scope = d?.isInternational ? 'International' : 'Domestic';
       const best = d?.bestSeason ? ` | Best season: ${d.bestSeason}` : '';
-      lines.push(`- [${d?.name || slug}](${baseUrl}/destination/${encodeURIComponent(slug)}): ${scope}${best}`);
+      lines.push(`- [${d?.name || slug}](${baseUrl}/destinations/${encodeURIComponent(slug)}): ${scope}${best}`);
     }
     lines.push('');
   }
@@ -2043,7 +2069,7 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
   if (guides.length > 0) {
     lines.push('## Travel Guides & Blog', '');
     for (const g of (full ? guides : guides.slice(0, 25))) {
-      lines.push(`- [${g?.title || g?.slug}](${baseUrl}/guide/${encodeURIComponent(g.slug)})`);
+      lines.push(`- [${g?.title || g?.slug}](${baseUrl}/travel-blog/${encodeURIComponent(g.slug)})`);
     }
     lines.push('');
   }
@@ -2053,13 +2079,13 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
     const listCities = full ? cityPages : cityPages.slice(0, 50);
     for (const cp of listCities) {
       const slug = String(cp.slug).trim().replace(/^\/+|\/+$/g, '');
-      const desc = cp?.seo?.metaDescription ? ` — ${String(cp.seo.metaDescription).replace(/\s+/g, ' ').trim()}` : '';
-      lines.push(`- [${cp?.title || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
+      const cleanDesc = stripGenericRates(cp?.seo?.metaDescription);
+      const desc = cleanDesc ? ` — ${cleanDesc}` : '';
+      lines.push(`- [${stripGenericRates(cp?.title) || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
       if (full && Array.isArray(cp?.faqs) && cp.faqs.length > 0) {
-        for (const faq of cp.faqs.slice(0, 2)) {
-          if (faq?.question && faq?.answer) {
-            lines.push(`  - Q: ${String(faq.question).trim()} A: ${String(faq.answer).replace(/\s+/g, ' ').trim()}`);
-          }
+        const cleanFaqs = cp.faqs.filter((faq: any) => faq?.question && faq?.answer && !isRateQuestion(faq.question)).slice(0, 2);
+        for (const faq of cleanFaqs) {
+          lines.push(`  - Q: ${stripGenericRates(faq.question)} A: ${stripGenericRates(faq.answer)}`);
         }
       }
     }
@@ -2069,16 +2095,24 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
     lines.push('');
   }
 
+  lines.push(
+    '## Optional',
+    '',
+    `- [Full AI Context (llms-full.txt)](${baseUrl}/llms-full.txt): Complete list of live destinations, packages, travel guides, and city departure pages`,
+    `- [XML Sitemap](${baseUrl}/sitemap.xml): Search engine sitemap of all published URLs`,
+    ''
+  );
+
   return lines.join('\n');
 };
 
-app.get('/llms.txt', (_req, res) => {
+app.get(/^\/llms\.txt\/?$/, (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=300');
   return res.send(buildLlmsMarkdown('https://holidayshunt.com', false));
 });
 
-app.get('/llms-full.txt', (_req, res) => {
+app.get(/^\/llms-full\.txt\/?$/, (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=300');
   return res.send(buildLlmsMarkdown('https://holidayshunt.com', true));
@@ -2243,10 +2277,14 @@ Disallow: /api/
 
 User-agent: Applebot-Extended
 Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /cms
 Disallow: /admin
 Disallow: /api/
 
+# AI / LLM Context: https://holidayshunt.com/llms.txt
+# Full AI Context: https://holidayshunt.com/llms-full.txt
 Sitemap: https://holidayshunt.com/sitemap.xml
 `);
 });

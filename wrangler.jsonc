@@ -11,7 +11,11 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": [
       "/api/*",
-      "/sitemap.xml"
+      "/sitemap.xml",
+      "/llms.txt",
+      "/llms-full.txt",
+      "/robots.txt",
+      "/hh8f4a2c9e7b1d6f3a0e5c8b2d4f7a91.txt"
     ]
   },
   "cache": {

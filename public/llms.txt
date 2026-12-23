@@ -1,0 +1,27 @@
+# Holidays Hunt
+
+> Holidays Hunt curates customized domestic, pilgrimage, and international holiday packages with verified hotels, private cab transfers, and 24/7 local ground support.
+> Plan family vacations, honeymoons, sacred yatras, and group tours across India and international destinations with personalized quotes.
+
+- Website: https://holidayshunt.com/
+- Phone / WhatsApp: +91 94199 15255
+- Email: holidayshunt@gmail.com
+- Sitemap: https://holidayshunt.com/sitemap.xml
+- Full AI Context: https://holidayshunt.com/llms-full.txt
+
+## Pages
+
+- [Home](https://holidayshunt.com/): Featured domestic, pilgrimage, and international tour packages
+- [All Tour Packages](https://holidayshunt.com/tours): Browse and filter customized holiday itineraries with day-wise plans
+- [Destinations](https://holidayshunt.com/destinations): Explore domestic Indian and international destinations
+- [Travel Guides](https://holidayshunt.com/guide): Destination guides, best seasons, itineraries, and travel tips
+- [Travel Blog](https://holidayshunt.com/travel-blog): Travel stories, packing checklists, and route planning articles
+- [Traveler Reviews](https://holidayshunt.com/reviews): Verified feedback from families, couples, and groups
+- [About Us](https://holidayshunt.com/info/about): Who we are and how Holidays Hunt plans end-to-end trips
+- [FAQs](https://holidayshunt.com/info/faq): Common questions about bookings, customization, cabs, and support
+- [Contact & Office](https://holidayshunt.com/info/locate_us): Reach our travel experts via phone, WhatsApp, or email
+
+## Optional
+
+- [Full AI Context (llms-full.txt)](https://holidayshunt.com/llms-full.txt): Complete list of live destinations, packages, travel guides, and city departure pages
+- [XML Sitemap](https://holidayshunt.com/sitemap.xml): Search engine sitemap of all published URLs

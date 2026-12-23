@@ -161,23 +161,26 @@ export default {
     const rawWorkerIndexNowKey = String(env.INDEXNOW_KEY || '').trim();
     const indexNowKey = /^[A-Za-z0-9-]{8,128}$/.test(rawWorkerIndexNowKey) ? rawWorkerIndexNowKey : defaultIndexNowKey;
 
+    const seoCleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
+
     if (
       pathname.startsWith('/api/') ||
-      pathname === '/sitemap.xml' ||
-      pathname === '/llms.txt' ||
-      pathname === '/llms-full.txt' ||
-      pathname === '/robots.txt' ||
-      pathname === `/${indexNowKey}.txt`
+      seoCleanPath === '/sitemap.xml' ||
+      seoCleanPath === '/llms.txt' ||
+      seoCleanPath === '/llms-full.txt' ||
+      seoCleanPath === '/robots.txt' ||
+      seoCleanPath === `/${indexNowKey}.txt`
     ) {
       try {
-        if (pathname === `/${indexNowKey}.txt` && request.method === 'GET') {
-          return new Response(indexNowKey, {
+        if (seoCleanPath === `/${indexNowKey}.txt` && isReadMethod) {
+          return new Response(request.method === 'HEAD' ? null : indexNowKey, {
             status: 200,
             headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' },
           });
         }
 
-        if (pathname === '/robots.txt' && request.method === 'GET') {
+        if (seoCleanPath === '/robots.txt' && isReadMethod) {
           const robots = [
             'User-agent: *', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
             'User-agent: Googlebot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
@@ -189,10 +192,12 @@ export default {
             'User-agent: Claude-Web', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
             'User-agent: PerplexityBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
             'User-agent: Google-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: Applebot-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Applebot-Extended', 'Allow: /', 'Allow: /llms.txt', 'Allow: /llms-full.txt', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            '# AI / LLM Context: https://holidayshunt.com/llms.txt',
+            '# Full AI Context: https://holidayshunt.com/llms-full.txt',
             'Sitemap: https://holidayshunt.com/sitemap.xml', '',
           ].join('\n');
-          return new Response(robots, {
+          return new Response(request.method === 'HEAD' ? null : robots, {
             status: 200,
             headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
           });
@@ -266,10 +271,10 @@ export default {
           return json({ success: true, data: pages, count: pages.length }, 200, privateHeaders(env, request));
         }
 
-        if ((pathname === '/llms.txt' || pathname === '/llms-full.txt') && request.method === 'GET') {
-          const full = pathname === '/llms-full.txt';
+        if ((seoCleanPath === '/llms.txt' || seoCleanPath === '/llms-full.txt') && isReadMethod) {
+          const full = seoCleanPath === '/llms-full.txt';
           const baseUrl = 'https://holidayshunt.com';
-          const byId = await loadSeoRegistries();
+          const byId = await loadSeoRegistries().catch(() => new Map<string, any>());
           const settings = byId.get('registry-agency-settings') || {};
           const agencyName = text(settings?.agencyName || 'Holidays Hunt', 120);
           const phone = text(settings?.phone || '+91 94199 15255', 60);
@@ -287,14 +292,37 @@ export default {
           const guides = (Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : []).filter((g: any) => g?.slug && g?.status === 'published');
           const cityPages = (Array.isArray(byId.get('registry-city-pages-v1')) ? byId.get('registry-city-pages-v1') : []).filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
 
+          const stripGenericRates = (s: unknown): string =>
+            String(s || '')
+              .replace(/\s*transparent\s+pricing\s+from\s+(?:rs\.?|inr|₹)\s*[\d,]+\s*(?:land[-\s]*only)?/gi, ' custom quotes on request')
+              .replace(/\s*[–—-]\s*from\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\s*(?:\/|\s*per\s*)person)?\+?/gi, '')
+              .replace(/\s*(?:starting\s+(?:around|from|at)|beginning\s+(?:around|from|at)|packages?\s+start\s+at|start(?:s|ing)?\s+at|from)\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\+?\s*(?:(?:\/|\s*per\s*)person)?(?:\s*\(?\s*land[-\s]*only\s*\)?)?)?/gi, '')
+              .replace(/\s*(?:rs\.?|inr|₹)\s*[\d,]+\+?(?:\s*(?:\/|\s*per\s*)person)?/gi, '')
+              .replace(/\s{2,}/g, ' ')
+              .replace(/\s+([.,;!?])/g, '$1')
+              .replace(/\.{2,}/g, '.')
+              .trim();
+          const isRateQuestion = (q: unknown): boolean => /starting\s+(cost|price)|how\s+much\s+does/i.test(String(q || ''));
+
           const lines: string[] = [
             `# ${agencyName}`, '',
-            `> ${agencyName} curates customized domestic, pilgrimage, and international holiday packages with verified hotels, private cab transfers, and 24/7 local ground support.`, '',
+            `> ${agencyName} curates customized domestic, pilgrimage, and international holiday packages with verified hotels, private cab transfers, and 24/7 local ground support.`,
+            '> Plan family vacations, honeymoons, sacred yatras, and group tours across India and international destinations with personalized quotes.', '',
             `- Website: ${baseUrl}/`,
             `- Phone / WhatsApp: ${phone}`,
             `- Email: ${email}`,
             `- Sitemap: ${baseUrl}/sitemap.xml`,
             `- Full AI Context: ${baseUrl}/llms-full.txt`, '',
+            '## Pages', '',
+            `- [Home](${baseUrl}/): Featured domestic, pilgrimage, and international tour packages`,
+            `- [All Tour Packages](${baseUrl}/tours): Browse and filter customized holiday itineraries with day-wise plans`,
+            `- [Destinations](${baseUrl}/destinations): Explore domestic Indian and international destinations`,
+            `- [Travel Guides](${baseUrl}/guide): Destination guides, best seasons, itineraries, and travel tips`,
+            `- [Travel Blog](${baseUrl}/travel-blog): Travel stories, packing checklists, and route planning articles`,
+            `- [Traveler Reviews](${baseUrl}/reviews): Verified feedback from families, couples, and groups`,
+            `- [About Us](${baseUrl}/info/about): Who we are and how ${agencyName} plans end-to-end trips`,
+            `- [FAQs](${baseUrl}/info/faq): Common questions about bookings, customization, cabs, and support`,
+            `- [Contact & Office](${baseUrl}/info/locate_us): Reach our travel experts via phone, WhatsApp, or email`, '',
           ];
           const destEntries = Object.entries(destinations);
           if (destEntries.length > 0) {
@@ -302,7 +330,7 @@ export default {
             for (const [slug, d] of destEntries) {
               const scope = d?.isInternational ? 'International' : 'Domestic';
               const best = d?.bestSeason ? ` | Best season: ${d.bestSeason}` : '';
-              lines.push(`- [${d?.name || slug}](${baseUrl}/destination/${encodeURIComponent(slug)}): ${scope}${best}`);
+              lines.push(`- [${d?.name || slug}](${baseUrl}/destinations/${encodeURIComponent(slug)}): ${scope}${best}`);
             }
             lines.push('');
           }
@@ -326,7 +354,7 @@ export default {
           if (guides.length > 0) {
             lines.push('## Travel Guides & Blog', '');
             for (const g of (full ? guides : guides.slice(0, 25))) {
-              lines.push(`- [${g?.title || g?.slug}](${baseUrl}/guide/${encodeURIComponent(g.slug)})`);
+              lines.push(`- [${g?.title || g?.slug}](${baseUrl}/travel-blog/${encodeURIComponent(g.slug)})`);
             }
             lines.push('');
           }
@@ -334,15 +362,27 @@ export default {
             lines.push(`## City Departure Pages (${cityPages.length})`, '');
             for (const cp of (full ? cityPages : cityPages.slice(0, 50))) {
               const slug = String(cp.slug).trim().replace(/^\/+|\/+$/g, '');
-              const desc = cp?.seo?.metaDescription ? ` — ${String(cp.seo.metaDescription).replace(/\s+/g, ' ').trim()}` : '';
-              lines.push(`- [${cp?.title || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
+              const cleanDesc = stripGenericRates(cp?.seo?.metaDescription);
+              const desc = cleanDesc ? ` — ${cleanDesc}` : '';
+              lines.push(`- [${stripGenericRates(cp?.title) || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
+              if (full && Array.isArray(cp?.faqs) && cp.faqs.length > 0) {
+                const cleanFaqs = cp.faqs.filter((faq: any) => faq?.question && faq?.answer && !isRateQuestion(faq.question)).slice(0, 2);
+                for (const faq of cleanFaqs) {
+                  lines.push(`  - Q: ${stripGenericRates(faq.question)} A: ${stripGenericRates(faq.answer)}`);
+                }
+              }
             }
             if (!full && cityPages.length > 50) {
               lines.push(`- ...and ${cityPages.length - 50} more city departure pages listed in ${baseUrl}/llms-full.txt and ${baseUrl}/sitemap.xml`);
             }
             lines.push('');
           }
-          return new Response(lines.join('\n'), {
+          lines.push(
+            '## Optional', '',
+            `- [Full AI Context (llms-full.txt)](${baseUrl}/llms-full.txt): Complete list of live destinations, packages, travel guides, and city departure pages`,
+            `- [XML Sitemap](${baseUrl}/sitemap.xml): Search engine sitemap of all published URLs`, ''
+          );
+          return new Response(request.method === 'HEAD' ? null : lines.join('\n'), {
             status: 200,
             headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
           });
@@ -382,9 +422,9 @@ export default {
               const slug = String(pkg?.slug || '').trim().toLowerCase();
               if (id && slug && !deleted.has(id) && (!pkg?.status || pkg.status === 'published')) add(`/tours/${encodeURIComponent(slug)}`);
             }
-            for (const slug of Object.keys(getDestinationMap(byId.get('registry-destinations')))) add(`/destination/${encodeURIComponent(slug)}`);
+            for (const slug of Object.keys(getDestinationMap(byId.get('registry-destinations')))) add(`/destinations/${encodeURIComponent(slug)}`);
             const guides = byId.get('registry-guides-v2');
-            if (Array.isArray(guides)) for (const g of guides) if (g?.slug && g?.status === 'published') add(`/guide/${encodeURIComponent(String(g.slug).trim())}`);
+            if (Array.isArray(guides)) for (const g of guides) if (g?.slug && g?.status === 'published') add(`/travel-blog/${encodeURIComponent(String(g.slug).trim())}`);
             const customPages = byId.get('registry-custom-pages-v2');
             if (Array.isArray(customPages)) for (const cp of customPages) if (cp?.slug && cp?.status === 'published') add(`/page/${encodeURIComponent(String(cp.slug).trim())}`);
             const cityPages = byId.get('registry-city-pages-v1');
@@ -435,11 +475,11 @@ export default {
 
         // Machine-readable XML sitemap for Google Search Console and other crawlers.
         // Keep /info/sitemap as the human-facing visual sitemap; /sitemap.xml is the actual XML sitemap.
-        if (pathname === '/sitemap.xml' && request.method === 'GET') {
+        if (seoCleanPath === '/sitemap.xml' && isReadMethod) {
           const esc = (value: unknown) => String(value ?? '')
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-          const byId = await loadSeoRegistries();
+          const byId = await loadSeoRegistries().catch(() => new Map<string, any>());
 
           const urls = new Map<string, string>();
           const add = (path: string, changefreq: string, priority: string, lastmod?: string) => {
@@ -471,14 +511,14 @@ export default {
 
           const destinations = getDestinationMap(byId.get('registry-destinations'));
           for (const [slug, destination] of Object.entries(destinations)) {
-            add(`/destination/${encodeURIComponent(slug)}`, 'weekly', '0.8', destination?.updatedAt || destination?.updated_at || today);
+            add(`/destinations/${encodeURIComponent(slug)}`, 'weekly', '0.8', destination?.updatedAt || destination?.updated_at || today);
           }
 
           const guides = byId.get('registry-guides-v2');
           if (Array.isArray(guides)) for (const guide of guides) {
             const slug = String(guide?.slug || '').trim();
             if (!slug || guide?.status !== 'published') continue;
-            add(`/guide/${encodeURIComponent(slug)}`, 'weekly', '0.8', guide?.updatedAt || guide?.updated_at || today);
+            add(`/travel-blog/${encodeURIComponent(slug)}`, 'weekly', '0.8', guide?.updatedAt || guide?.updated_at || today);
           }
 
           const customPages = byId.get('registry-custom-pages-v2');
@@ -502,7 +542,7 @@ export default {
             ...Array.from(urls.values()),
             '</urlset>'
           ].join('\n');
-          return new Response(body, {
+          return new Response(request.method === 'HEAD' ? null : body, {
             status: 200,
             headers: {
               'Content-Type': 'application/xml; charset=UTF-8',

@@ -60,8 +60,12 @@ Disallow: /api/
 
 User-agent: Applebot-Extended
 Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
 Disallow: /cms
 Disallow: /admin
 Disallow: /api/
 
+# AI / LLM Context: https://holidayshunt.com/llms.txt
+# Full AI Context: https://holidayshunt.com/llms-full.txt
 Sitemap: https://holidayshunt.com/sitemap.xml

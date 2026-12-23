@@ -1760,7 +1760,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setSystemSearchParams({ category: queryCategory });
           }
         }
-      } else if (path.startsWith('/destinations')) {
+      } else if (path.startsWith('/destinations') || path.startsWith('/destination/')) {
         setActiveView('traveler');
         setIsToursDirectoryOpen(false);
         setIsBlogHubOpen(false);
@@ -1770,7 +1770,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsGuidesHubOpen(false);
         setActiveGuideSlug(null);
         setIsJapCounterOpen(false);
-        const subSlug = path.replace('/destinations', '').replace(/^\/+/, '').split('/')[0];
+        const subSlug = path.replace(/^\/destinations?/, '').replace(/^\/+/, '').split('/')[0];
         if (subSlug && subSlug.length > 0) {
           setIsDestinationsExplorerOpen(false);
           _setSelectedDestinationSlug(subSlug);
@@ -1809,8 +1809,19 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsGuidesHubOpen(false);
         setActiveGuideSlug(null);
         setIsJapCounterOpen(false);
-      } else if (path === '/honeymoon' || path === '/family' || path === '/pilgrimage') {
-        const infoSlug = path.replace('/', '');
+      } else if (
+        path === '/honeymoon' ||
+        path === '/family' ||
+        path === '/pilgrimage' ||
+        path === '/reviews' ||
+        path === '/feedback' ||
+        path === '/about' ||
+        path === '/faq' ||
+        path === '/contact' ||
+        path === '/locate_us'
+      ) {
+        const rawSlug = path.replace(/^\/+|\/+$/g, '');
+        const infoSlug = rawSlug === 'contact' ? 'locate_us' : rawSlug;
         setActiveView('traveler');
         setActiveInfoPage(infoSlug);
         _setSelectedPackageId(null);
@@ -1820,6 +1831,9 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsBlogHubOpen(false);
         setActiveBlogSlug(null);
         setActiveCustomPageSlug(null);
+        setIsGuidesHubOpen(false);
+        setActiveGuideSlug(null);
+        setActiveCityPageSlug(null);
       } else if (path.startsWith('/info/')) {
         const infoSlug = path.replace('/info/', '').split('/')[0];
         setActiveView('traveler');
