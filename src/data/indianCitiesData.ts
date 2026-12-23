@@ -962,9 +962,23 @@ export function generateUniqueTourSeoSnippetForCity(
   const highlightLine = highlightItems.length > 0
     ? ` Key highlights include ${highlightItems.join(', ')}.`
     : '';
-  const overviewSnippet = tour.overview
-    ? ` ${String(tour.overview).replace(/\s+/g, ' ').trim().slice(0, 170).replace(/[.!?,;:\s]+$/, '')}.`
-    : '';
+  const overviewSnippet = (() => {
+    if (!tour.overview) return '';
+    const cleaned = String(tour.overview).replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
+    const maxLen = 200;
+    if (cleaned.length <= maxLen) {
+      return ` ${cleaned.replace(/[.!?,;:\s]+$/, '')}.`;
+    }
+    const slice = cleaned.slice(0, maxLen);
+    const lastSentenceEnd = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '));
+    if (lastSentenceEnd >= 70) {
+      return ` ${slice.slice(0, lastSentenceEnd + 1).trim()}`;
+    }
+    const lastSpace = slice.lastIndexOf(' ');
+    const wordTrimmed = (lastSpace > 50 ? slice.slice(0, lastSpace) : slice).replace(/[.!?,;:\s]+$/, '');
+    return ` ${wordTrimmed}…`;
+  })();
 
   const introContent = stripRatesFromText(
     applyCitySeoTemplate(TOUR_INTRO_VARIANTS[(seed + 1) % TOUR_INTRO_VARIANTS.length], vars) +
@@ -1035,9 +1049,16 @@ export function generateTourCityLandingPageDraft(
     options.customTourLabel
   );
 
-  const defaultH1 = `${tourLabel} Package from ${city.name}`;
-  const title = options.titleTemplate
-    ? stripRatesFromText(applyCitySeoTemplate(options.titleTemplate, vars))
+  const tourHasPackageWord = /\bpackages?\b/i.test(tourLabel);
+  const defaultH1 = tourHasPackageWord
+    ? `${tourLabel} from ${city.name}`
+    : `${tourLabel} Package from ${city.name}`;
+  const normalizedTitleTemplate =
+    options.titleTemplate && tourHasPackageWord
+      ? options.titleTemplate.replace(/\{tour\}\s+Packages?\b/gi, '{tour}')
+      : options.titleTemplate;
+  const title = normalizedTitleTemplate
+    ? stripRatesFromText(applyCitySeoTemplate(normalizedTitleTemplate, vars))
     : defaultH1;
 
   const metaTitle =

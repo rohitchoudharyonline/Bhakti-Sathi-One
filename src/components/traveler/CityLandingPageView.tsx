@@ -251,7 +251,12 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
         ? window.location.origin
         : 'https://holidayshunt.com';
     const canonical = page.seo?.canonicalUrl || `${origin}/${page.slug}`;
-    const rawImage = page.seo?.ogImage || page.heroImage || resolvedDestination?.heroImage || '';
+    const rawImage =
+      page.seo?.ogImage ||
+      page.heroImage ||
+      (page.pageType === 'tour-city' ? featuredTour?.coverImage : '') ||
+      resolvedDestination?.heroImage ||
+      '';
     const ogImg = toPublicSeoImageUrl(rawImage, origin);
 
     const breadcrumbItems = [
@@ -384,8 +389,17 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
     });
   }, [page, resolvedDestination, agencySettings.agencyName, matchingPackages]);
 
+  const rawHero =
+    page?.pageType === 'tour-city'
+      ? page.heroImage || featuredTour?.coverImage || resolvedDestination?.heroImage || matchingPackages[0]?.coverImage || ''
+      : page?.heroImage || resolvedDestination?.heroImage || matchingPackages[0]?.coverImage || '';
+  const displayHero = rawHero ? resolveDisplayImage(rawHero, mediaAssets) : '';
+
   useEffect(() => {
     setHeroImageFailed(false);
+  }, [normalizedSlug, displayHero]);
+
+  useEffect(() => {
     setSelectedDuration('all');
   }, [normalizedSlug]);
 
@@ -454,8 +468,6 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
     }, 1800);
   };
 
-  const rawHero = page.heroImage || resolvedDestination?.heroImage || matchingPackages[0]?.coverImage || '';
-  const displayHero = rawHero ? resolveDisplayImage(rawHero, mediaAssets) : '';
   const currency = agencySettings.currencySymbol || '₹';
 
   return (
@@ -602,7 +614,9 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                     referrerPolicy="no-referrer"
                     onError={(e) => {
                       handleImageError(e, rawHero, mediaAssets);
-                      setHeroImageFailed(true);
+                      if (e.currentTarget.dataset.triedFallback === 'true') {
+                        setHeroImageFailed(true);
+                      }
                     }}
                     className="w-full h-full object-cover"
                   />
@@ -617,7 +631,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                 <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent pointer-events-none" />
                 <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between text-white text-xs">
                   <span className="font-bold">
-                    {resolvedDestination?.name || 'India & International'} · From {page.cityName}
+                    {resolvedDestination?.name || page.destinationName || featuredTour?.destination || 'India & International'} · From {page.cityName}
                   </span>
                 </div>
               </div>

@@ -2,12 +2,15 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Edit3,
   ExternalLink,
   Eye,
   FileText,
   Globe,
+  Image as ImageIcon,
   Layers,
   Plus,
   RefreshCw,
@@ -41,6 +44,9 @@ import {
   textContainsRate,
 } from '../../data/indianCitiesData';
 import { UniversalImageUploader } from './UniversalImageUploader';
+import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver';
+
+const MANAGE_PAGE_SIZE = 50;
 
 type GeneratorMode = 'destination-city' | 'tour-city' | 'city-hub' | 'both';
 type CityFilterRegion =
@@ -74,6 +80,7 @@ export const CitySeoPagesManager: React.FC = () => {
     cityPages,
     destinations,
     packages,
+    mediaAssets,
     agencySettings,
     upsertCityPagesBulk,
     updateCityPage,
@@ -153,9 +160,13 @@ export const CitySeoPagesManager: React.FC = () => {
   // Manage & Bulk SEO tab filters
   const [manageSearch, setManageSearch] = useState('');
   const [manageDestFilter, setManageDestFilter] = useState<string>('all');
+  const [manageTourFilter, setManageTourFilter] = useState<string>('all');
   const [manageStatusFilter, setManageStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [managePage, setManagePage] = useState<number>(1);
   const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
   const [editingPage, setEditingPage] = useState<CityLandingPage | null>(null);
+  const [editingOriginalId, setEditingOriginalId] = useState<string | null>(null);
+  const [applyImageToSiblings, setApplyImageToSiblings] = useState(false);
   const [bulkModalImage, setBulkModalImage] = useState('');
   const [showBulkImageBox, setShowBulkImageBox] = useState(false);
 
@@ -527,6 +538,53 @@ export const CitySeoPagesManager: React.FC = () => {
   };
 
   // Manage & Bulk SEO logic
+  const getLinkedTourForPage = (p: CityLandingPage) => {
+    if (p.pageType !== 'tour-city') return null;
+    return (
+      packages.find(
+        (t) =>
+          (p.tourId && t.id === p.tourId) ||
+          (p.tourSlug && t.slug.toLowerCase() === p.tourSlug.toLowerCase())
+      ) || null
+    );
+  };
+
+  const getFallbackCoverForPage = (p: CityLandingPage): string => {
+    const linkedTour = getLinkedTourForPage(p);
+    if (linkedTour?.coverImage) return linkedTour.coverImage;
+    if (p.destinationSlug && destinations?.[p.destinationSlug]) {
+      const dest = destinations[p.destinationSlug];
+      if (dest.heroImage || dest.ogImage) return dest.heroImage || dest.ogImage || '';
+    }
+    return '';
+  };
+
+  const tourFilterOptions = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number; coverImage: string }>();
+    for (const p of cityPages) {
+      if (p.pageType !== 'tour-city') continue;
+      const key = p.tourId || p.tourSlug || p.tourTitle || '';
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const linked = packages.find(
+          (t) =>
+            (p.tourId && t.id === p.tourId) ||
+            (p.tourSlug && t.slug.toLowerCase() === p.tourSlug.toLowerCase())
+        );
+        map.set(key, {
+          key,
+          label: p.tourTitle || linked?.title || p.tourSlug || 'Specific Tour',
+          count: 1,
+          coverImage: linked?.coverImage || '',
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [cityPages, packages]);
+
   const filteredPages = useMemo(() => {
     return cityPages.filter((p) => {
       if (manageStatusFilter !== 'all' && p.status !== manageStatusFilter) return false;
@@ -539,6 +597,10 @@ export const CitySeoPagesManager: React.FC = () => {
         p.destinationSlug !== manageDestFilter
       ) {
         return false;
+      }
+      if (manageTourFilter !== 'all') {
+        const tourKey = p.tourId || p.tourSlug || p.tourTitle || '';
+        if (p.pageType !== 'tour-city' || tourKey !== manageTourFilter) return false;
       }
       if (manageSearch.trim()) {
         const q = manageSearch.toLowerCase();
@@ -553,7 +615,69 @@ export const CitySeoPagesManager: React.FC = () => {
       }
       return true;
     });
-  }, [cityPages, manageStatusFilter, manageDestFilter, manageSearch]);
+  }, [cityPages, manageStatusFilter, manageDestFilter, manageTourFilter, manageSearch]);
+
+  const totalManagePages = Math.max(1, Math.ceil(filteredPages.length / MANAGE_PAGE_SIZE));
+  const safeManagePage = Math.min(managePage, totalManagePages);
+  const paginatedPages = useMemo(() => {
+    const start = (safeManagePage - 1) * MANAGE_PAGE_SIZE;
+    return filteredPages.slice(start, start + MANAGE_PAGE_SIZE);
+  }, [filteredPages, safeManagePage]);
+
+  const filteredSyncableCount = useMemo(() => {
+    return filteredPages.filter((p) => Boolean(getFallbackCoverForPage(p))).length;
+  }, [filteredPages, packages, destinations]);
+
+  const openEditModal = (page: CityLandingPage) => {
+    setEditingPage(page);
+    setEditingOriginalId(page.id);
+    setApplyImageToSiblings(false);
+  };
+
+  const editingLinkedTour = useMemo(
+    () => (editingPage ? getLinkedTourForPage(editingPage) : null),
+    [editingPage, packages]
+  );
+
+  const editingSiblingPages = useMemo(() => {
+    if (!editingPage) return [];
+    const curId = editingOriginalId || editingPage.id;
+    return cityPages.filter((p) => {
+      if (p.id === curId) return false;
+      if (editingPage.pageType === 'tour-city') {
+        if (p.pageType !== 'tour-city') return false;
+        if (editingPage.tourId && p.tourId === editingPage.tourId) return true;
+        if (editingPage.tourSlug && p.tourSlug === editingPage.tourSlug) return true;
+        return false;
+      }
+      if (editingPage.pageType === 'destination-city' && editingPage.destinationSlug) {
+        return p.pageType === 'destination-city' && p.destinationSlug === editingPage.destinationSlug;
+      }
+      return false;
+    });
+  }, [editingPage, editingOriginalId, cityPages]);
+
+  const selectedTourCoverCandidates = useMemo(() => {
+    const selected = cityPages.filter((p) => selectedPageIds.includes(p.id));
+    const seen = new Set<string>();
+    const list: Array<{ label: string; url: string }> = [];
+    for (const p of selected) {
+      const tour = getLinkedTourForPage(p);
+      if (tour?.coverImage && !seen.has(tour.coverImage)) {
+        seen.add(tour.coverImage);
+        list.push({ label: tour.title, url: tour.coverImage });
+      } else if (p.destinationSlug && destinations?.[p.destinationSlug]?.heroImage) {
+        const dest = destinations[p.destinationSlug];
+        const url = dest.heroImage || '';
+        if (url && !seen.has(url)) {
+          seen.add(url);
+          list.push({ label: `${dest.name} Cover`, url });
+        }
+      }
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [selectedPageIds, cityPages, packages, destinations]);
 
   const toggleSelectAllFiltered = () => {
     const filteredIds = filteredPages.map((p) => p.id);
@@ -878,6 +1002,55 @@ export const CitySeoPagesManager: React.FC = () => {
     deleteCityPagesBulk(selectedPageIds);
     showToast(`Deleted ${selectedPageIds.length} city landing pages.`);
     setSelectedPageIds([]);
+    setManagePage(1);
+  };
+
+  const handleDeleteAllFiltered = () => {
+    if (filteredPages.length === 0) return;
+    const label =
+      manageTourFilter !== 'all'
+        ? tourFilterOptions.find((t) => t.key === manageTourFilter)?.label || 'this tour'
+        : `${filteredPages.length} matching pages`;
+    if (
+      !window.confirm(
+        `Permanently delete ALL ${filteredPages.length} pages for "${label}"? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    const ids = filteredPages.map((p) => p.id);
+    deleteCityPagesBulk(ids);
+    setSelectedPageIds((prev) => prev.filter((id) => !ids.includes(id)));
+    setManagePage(1);
+    showToast(`Deleted ${ids.length} city landing pages.`);
+  };
+
+  const handleSyncImagesFromLinkedTours = (targetIds: string[]) => {
+    const targetSet = new Set(targetIds);
+    const patches = new Map<string, string>();
+    for (const p of cityPages) {
+      if (!targetSet.has(p.id)) continue;
+      const cover = getFallbackCoverForPage(p);
+      if (cover) patches.set(p.id, cover);
+    }
+    const matchedIds = Array.from(patches.keys());
+    if (matchedIds.length === 0) {
+      showToast('No linked tour or destination cover images were found for these pages.');
+      return;
+    }
+    updateCityPagesBulk(matchedIds, (p) => {
+      const nextImg = patches.get(p.id) || p.heroImage;
+      return {
+        ...p,
+        heroImage: nextImg,
+        seo: {
+          ...p.seo,
+          ogImage: nextImg,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    showToast(`Synced real cover images from linked tours/destinations onto ${matchedIds.length} pages.`);
   };
 
   const handleApplyBulkImageToSelected = () => {
@@ -1121,6 +1294,7 @@ export const CitySeoPagesManager: React.FC = () => {
                     onClick={() => {
                       const mode = opt.id as GeneratorMode;
                       setGeneratorMode(mode);
+                      setBulkOgImageOverride('');
                       if (mode === 'tour-city') {
                         setTitleTemplate('{tour} Package from {city}');
                         setMetaTitleTemplate('{tour} Package from {city} | {agency}');
@@ -1690,14 +1864,30 @@ export const CitySeoPagesManager: React.FC = () => {
                   />
                 </div>
 
-                <UniversalImageUploader
-                  variant="compact"
-                  folder="city-pages"
-                  label="Optional Shared Social / Hero Image Override"
-                  currentUrl={bulkOgImageOverride}
-                  onImageSelected={(url) => setBulkOgImageOverride(url)}
-                  buttonLabel="Upload OG Image"
-                />
+                <div className="space-y-2">
+                  <UniversalImageUploader
+                    variant="compact"
+                    folder="city-pages"
+                    label="Optional Shared Social / Hero Image Override (Leave empty to use each tour's own cover photo)"
+                    currentUrl={bulkOgImageOverride}
+                    onImageSelected={(url) => setBulkOgImageOverride(url)}
+                    buttonLabel="Upload OG Image"
+                  />
+                  {bulkOgImageOverride.trim() && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      <span className="font-semibold">
+                        This image will override every selected tour&apos;s own cover photo.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkOgImageOverride('')}
+                        className="font-black text-[#9b0000] hover:underline cursor-pointer shrink-0"
+                      >
+                        Clear Override
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
@@ -1818,42 +2008,141 @@ export const CitySeoPagesManager: React.FC = () => {
           )}
 
           {/* Filter Bar */}
-          <div className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={manageSearch}
-                onChange={(e) => setManageSearch(e.target.value)}
-                placeholder="Search city, destination, URL slug, or keyword..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
-              />
+          <div className="bg-white border border-stone-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="relative sm:col-span-2 lg:col-span-1">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={manageSearch}
+                  onChange={(e) => {
+                    setManageSearch(e.target.value);
+                    setManagePage(1);
+                  }}
+                  placeholder="Search city, tour, slug..."
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                />
+              </div>
+
+              <select
+                value={manageDestFilter}
+                onChange={(e) => {
+                  setManageDestFilter(e.target.value);
+                  if (e.target.value !== 'all' && e.target.value !== 'tour-city') {
+                    setManageTourFilter('all');
+                  }
+                  setManagePage(1);
+                }}
+                aria-label="Filter by destination or type"
+                className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none"
+              >
+                <option value="all">All Destinations, Tours &amp; Hubs</option>
+                <option value="tour-city">Specific Tour + City Pages Only</option>
+                <option value="hub">City Hub Pages Only</option>
+                {destinationList.map((d) => (
+                  <option key={d.slug} value={d.slug}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+
+              {tourFilterOptions.length > 0 && (
+                <select
+                  value={manageTourFilter}
+                  onChange={(e) => {
+                    setManageTourFilter(e.target.value);
+                    if (e.target.value !== 'all') {
+                      setManageDestFilter('tour-city');
+                    }
+                    setManagePage(1);
+                  }}
+                  aria-label="Filter by specific tour"
+                  className="px-3 py-2 text-xs font-bold bg-amber-50 border border-amber-200 text-amber-950 rounded-xl outline-none"
+                >
+                  <option value="all">All Specific Tours ({tourFilterOptions.length})</option>
+                  {tourFilterOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label} ({opt.count})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                value={manageStatusFilter}
+                onChange={(e) => {
+                  setManageStatusFilter(e.target.value as any);
+                  setManagePage(1);
+                }}
+                aria-label="Filter by status"
+                className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none"
+              >
+                <option value="all">All Statuses</option>
+                <option value="published">Published Only</option>
+                <option value="draft">Drafts Only</option>
+              </select>
             </div>
 
-            <select
-              value={manageDestFilter}
-              onChange={(e) => setManageDestFilter(e.target.value)}
-              className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none"
-            >
-              <option value="all">All Destinations, Tours &amp; Hubs</option>
-              <option value="tour-city">Specific Tour + City Pages Only</option>
-              <option value="hub">City Hub Pages Only</option>
-              {destinationList.map((d) => (
-                <option key={d.slug} value={d.slug}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+            {filteredPages.length > 0 && (
+              <div className="pt-2.5 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-stone-600 tabular-nums">
+                  Showing {Math.min((safeManagePage - 1) * MANAGE_PAGE_SIZE + 1, filteredPages.length)}–
+                  {Math.min(safeManagePage * MANAGE_PAGE_SIZE, filteredPages.length)} of {filteredPages.length} pages
+                </span>
 
-            <select
-              value={manageStatusFilter}
-              onChange={(e) => setManageStatusFilter(e.target.value as any)}
-              className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none"
-            >
-              <option value="all">All Statuses</option>
-              <option value="published">Published Only</option>
-              <option value="draft">Drafts Only</option>
-            </select>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllFiltered}
+                    className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold cursor-pointer"
+                  >
+                    {filteredPages.every((p) => selectedPageIds.includes(p.id))
+                      ? 'Clear Selection'
+                      : `Select All (${filteredPages.length})`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPageIds(filteredPages.map((p) => p.id));
+                      setShowBulkImageBox(true);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-black text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Change Image (All {filteredPages.length})</span>
+                  </button>
+
+                  {filteredSyncableCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Replace hero & social images on ${filteredSyncableCount} pages with their linked tour/destination cover photo?`
+                          )
+                        ) {
+                          handleSyncImagesFromLinkedTours(filteredPages.map((p) => p.id));
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Use Tour Cover Pic ({filteredSyncableCount})</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleDeleteAllFiltered}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete All ({filteredPages.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Bulk Actions Toolbar */}
@@ -1864,25 +2153,35 @@ export const CitySeoPagesManager: React.FC = () => {
                   <span className="tabular-nums font-black text-amber-400">
                     {selectedPageIds.length}
                   </span>{' '}
-                  city pages selected for bulk actions
+                  city pages selected
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleBulkApplySeoTemplates}
-                    className="px-3 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                    onClick={() => setShowBulkImageBox(!showBulkImageBox)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Bulk Apply SEO Templates</span>
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Change Image (Bulk)</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setShowBulkImageBox(!showBulkImageBox)}
-                    className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold cursor-pointer"
+                    onClick={() => handleSyncImagesFromLinkedTours(selectedPageIds)}
+                    className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    Bulk Set OG Image
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Sync Tour Cover</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleBulkApplySeoTemplates}
+                    className="px-3 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Bulk Apply SEO</span>
                   </button>
 
                   <button
@@ -1890,7 +2189,7 @@ export const CitySeoPagesManager: React.FC = () => {
                     onClick={() => handleBulkPublishStatus('published')}
                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    Publish All
+                    Publish
                   </button>
 
                   <button
@@ -1912,16 +2211,54 @@ export const CitySeoPagesManager: React.FC = () => {
               </div>
 
               {showBulkImageBox && (
-                <div className="bg-white text-stone-900 rounded-xl p-3 space-y-2">
+                <div className="bg-white text-stone-900 rounded-xl p-3.5 space-y-3">
+                  {selectedTourCoverCandidates.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-stone-500 block">
+                        Quick Pick from Linked Tour / Destination Cover
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedTourCoverCandidates.map((cand) => (
+                          <button
+                            key={cand.url}
+                            type="button"
+                            onClick={() => setBulkModalImage(cand.url)}
+                            className={`flex items-center gap-2 pr-3 p-1 rounded-xl border text-left text-[11px] font-bold transition cursor-pointer ${
+                              bulkModalImage === cand.url
+                                ? 'border-[#9b0000] bg-rose-50 text-[#9b0000]'
+                                : 'border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-800'
+                            }`}
+                          >
+                            <img
+                              src={resolveDisplayImage(cand.url, mediaAssets)}
+                              alt={cand.label}
+                              className="w-10 h-8 rounded-lg object-cover bg-stone-200 shrink-0"
+                            />
+                            <span className="truncate max-w-[160px]">{cand.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <UniversalImageUploader
                     variant="compact"
                     folder="city-pages"
-                    label="Select OG / Hero Image for Selected City Pages"
+                    label="Or Upload / Pick Image for All Selected Pages"
                     currentUrl={bulkModalImage}
                     onImageSelected={(url) => setBulkModalImage(url)}
                     buttonLabel="Upload / Pick R2"
                   />
-                  <div className="flex justify-end gap-2">
+
+                  <input
+                    type="text"
+                    value={bulkModalImage}
+                    onChange={(e) => setBulkModalImage(e.target.value)}
+                    placeholder="Or paste direct image URL (https://...)"
+                    className="w-full px-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
+                  />
+
+                  <div className="flex flex-wrap justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setShowBulkImageBox(false)}
@@ -1933,9 +2270,9 @@ export const CitySeoPagesManager: React.FC = () => {
                       type="button"
                       onClick={handleApplyBulkImageToSelected}
                       disabled={!bulkModalImage.trim()}
-                      className="px-3 py-1.5 rounded-lg bg-[#9b0000] disabled:bg-stone-300 text-white text-xs font-bold cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-lg bg-[#9b0000] disabled:bg-stone-300 text-white text-xs font-black cursor-pointer"
                     >
-                      Apply to {selectedPageIds.length} Pages
+                      Apply Image to {selectedPageIds.length} Pages
                     </button>
                   </div>
                 </div>
@@ -1943,7 +2280,7 @@ export const CitySeoPagesManager: React.FC = () => {
             </div>
           )}
 
-          {/* Table */}
+          {/* Responsive Page List: Mobile Cards + Desktop Table */}
           {filteredPages.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-10 text-center space-y-3">
               <Globe className="w-10 h-10 text-stone-300 mx-auto" />
@@ -1960,116 +2297,62 @@ export const CitySeoPagesManager: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200 text-[11px] font-black uppercase tracking-wider text-stone-500">
-                      <th className="p-3.5 w-10">
+            <div className="space-y-3">
+              {/* Mobile Card View (Zero Horizontal Scroll) */}
+              <div className="md:hidden space-y-2.5">
+                {paginatedPages.map((page) => {
+                  const isSelected = selectedPageIds.includes(page.id);
+                  const rawThumb = page.heroImage || page.seo?.ogImage || getFallbackCoverForPage(page);
+                  const thumbUrl = rawThumb ? resolveDisplayImage(rawThumb, mediaAssets) : '';
+                  return (
+                    <div
+                      key={page.id}
+                      className={`bg-white rounded-2xl border p-3.5 space-y-3 transition ${
+                        isSelected ? 'border-[#9b0000] ring-1 ring-[#9b0000]/20' : 'border-stone-200'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
                         <input
                           type="checkbox"
-                          checked={
-                            filteredPages.length > 0 &&
-                            filteredPages.every((p) => selectedPageIds.includes(p.id))
+                          checked={isSelected}
+                          onChange={() =>
+                            setSelectedPageIds((prev) =>
+                              prev.includes(page.id)
+                                ? prev.filter((id) => id !== page.id)
+                                : [...prev, page.id]
+                            )
                           }
-                          onChange={toggleSelectAllFiltered}
-                          aria-label="Select all filtered pages"
-                          className="w-4 h-4 accent-[#9b0000] cursor-pointer"
+                          aria-label={`Select ${page.title}`}
+                          className="w-4 h-4 mt-1 accent-[#9b0000] cursor-pointer shrink-0"
                         />
-                      </th>
-                      <th className="p-3.5">Page Title &amp; Live URL</th>
-                      <th className="p-3.5">City</th>
-                      <th className="p-3.5">SEO Snippet Health</th>
-                      <th className="p-3.5">Status</th>
-                      <th className="p-3.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 text-xs">
-                    {filteredPages.map((page) => {
-                      const isSelected = selectedPageIds.includes(page.id);
-                      const titleLen = (page.seo?.metaTitle || '').length;
-                      const descLen = (page.seo?.metaDescription || '').length;
-                      return (
-                        <tr key={page.id} className="hover:bg-stone-50/70 transition">
-                          <td className="p-3.5 align-top">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() =>
-                                setSelectedPageIds((prev) =>
-                                  prev.includes(page.id)
-                                    ? prev.filter((id) => id !== page.id)
-                                    : [...prev, page.id]
-                                )
-                              }
-                              aria-label={`Select ${page.title}`}
-                              className="w-4 h-4 accent-[#9b0000] cursor-pointer"
+
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(page)}
+                          className="w-16 h-14 rounded-xl overflow-hidden bg-stone-100 border border-stone-200 shrink-0 cursor-pointer relative"
+                          title="Tap to change image or edit"
+                        >
+                          {thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt={page.title}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => handleImageError(e, rawThumb, mediaAssets)}
+                              className="w-full h-full object-cover"
+                              loading="lazy"
                             />
-                          </td>
-
-                          <td className="p-3.5 align-top max-w-sm">
-                            <div className="font-black text-stone-900 flex flex-wrap items-center gap-1.5">
-                              <span>{page.title}</span>
-                              {page.pageType === 'tour-city' && (
-                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                  Tour
-                                </span>
-                              )}
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-stone-400">
+                              <ImageIcon className="w-5 h-5" />
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => navigateToCityPage(page.slug)}
-                              className="text-[11px] font-mono text-[#9b0000] hover:underline flex items-center gap-1 mt-0.5 cursor-pointer text-left"
-                            >
-                              <span>/{page.slug}</span>
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                            </button>
-                          </td>
+                          )}
+                        </button>
 
-                          <td className="p-3.5 align-top">
-                            <div className="font-bold text-stone-800">{page.cityName}</div>
-                            <div className="text-[11px] text-stone-500">
-                              {page.pageType === 'tour-city'
-                                ? page.tourTitle || page.destinationName || 'Specific Tour'
-                                : page.destinationName || 'All Tours Hub'}
-                            </div>
-                          </td>
-
-                          <td className="p-3.5 align-top space-y-1">
-                            <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums flex-wrap">
-                              <span
-                                className={
-                                  titleLen >= 35 && titleLen <= 65
-                                    ? 'text-emerald-700'
-                                    : 'text-amber-700'
-                                }
-                              >
-                                Title: {titleLen}ch
-                              </span>
-                              <span className="text-stone-300">·</span>
-                              <span
-                                className={
-                                  descLen >= 100 && descLen <= 165
-                                    ? 'text-emerald-700'
-                                    : 'text-amber-700'
-                                }
-                              >
-                                Desc: {descLen}ch
-                              </span>
-                              {uniquenessStats.duplicateDescSet.has(
-                                (page.seo?.metaDescription || '').trim().toLowerCase()
-                              ) && (
-                                <span className="text-[10px] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
-                                  Dup Meta
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-stone-500 truncate max-w-xs">
-                              KW: {page.seo?.focusKeyword || '—'}
-                            </div>
-                          </td>
-
-                          <td className="p-3.5 align-top">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className="text-xs font-black text-stone-900 leading-snug line-clamp-2">
+                              {page.title}
+                            </h4>
                             <button
                               type="button"
                               onClick={() =>
@@ -2083,55 +2366,300 @@ export const CitySeoPagesManager: React.FC = () => {
                                   updatedAt: new Date().toISOString(),
                                 })
                               }
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 cursor-pointer ${
                                 page.status === 'published'
-                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                  : 'bg-stone-200 text-stone-700 hover:bg-stone-300'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-stone-200 text-stone-700'
                               }`}
                             >
-                              {page.status === 'published' ? 'Published' : 'Draft'}
+                              {page.status === 'published' ? 'Live' : 'Draft'}
                             </button>
-                          </td>
+                          </div>
 
-                          <td className="p-3.5 align-top text-right">
-                            <div className="flex items-center justify-end gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-stone-600 font-semibold">
+                            <span>{page.cityName}</span>
+                            {page.pageType === 'tour-city' && (
+                              <span className="font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                Tour
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => navigateToCityPage(page.slug)}
+                            className="text-[10px] font-mono text-[#9b0000] hover:underline truncate max-w-full block text-left cursor-pointer"
+                          >
+                            /{page.slug}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-stone-100">
+                        <button
+                          type="button"
+                          onClick={() => navigateToCityPage(page.slug)}
+                          className="py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>View</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(page)}
+                          className="py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-black flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Delete "/${page.slug}"?`)) {
+                              deleteCityPage(page.id);
+                              setSelectedPageIds((prev) => prev.filter((id) => id !== page.id));
+                            }
+                          }}
+                          className="py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table View */}
+              <div className="hidden md:block bg-white border border-stone-200 rounded-2xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-stone-50 border-b border-stone-200 text-[11px] font-black uppercase tracking-wider text-stone-500">
+                        <th className="p-3.5 w-10">
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredPages.length > 0 &&
+                              filteredPages.every((p) => selectedPageIds.includes(p.id))
+                            }
+                            onChange={toggleSelectAllFiltered}
+                            aria-label="Select all filtered pages"
+                            className="w-4 h-4 accent-[#9b0000] cursor-pointer"
+                          />
+                        </th>
+                        <th className="p-3.5 w-20">Pic</th>
+                        <th className="p-3.5">Page Title &amp; Live URL</th>
+                        <th className="p-3.5">City</th>
+                        <th className="p-3.5">SEO Health</th>
+                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100 text-xs">
+                      {paginatedPages.map((page) => {
+                        const isSelected = selectedPageIds.includes(page.id);
+                        const titleLen = (page.seo?.metaTitle || '').length;
+                        const descLen = (page.seo?.metaDescription || '').length;
+                        const rawThumb = page.heroImage || page.seo?.ogImage || getFallbackCoverForPage(page);
+                        const thumbUrl = rawThumb ? resolveDisplayImage(rawThumb, mediaAssets) : '';
+                        return (
+                          <tr key={page.id} className="hover:bg-stone-50/70 transition">
+                            <td className="p-3.5 align-middle">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() =>
+                                  setSelectedPageIds((prev) =>
+                                    prev.includes(page.id)
+                                      ? prev.filter((id) => id !== page.id)
+                                      : [...prev, page.id]
+                                  )
+                                }
+                                aria-label={`Select ${page.title}`}
+                                className="w-4 h-4 accent-[#9b0000] cursor-pointer"
+                              />
+                            </td>
+
+                            <td className="p-3.5 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(page)}
+                                className="w-16 h-11 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 hover:border-[#9b0000] transition cursor-pointer block"
+                                title="Click to change image"
+                              >
+                                {thumbUrl ? (
+                                  <img
+                                    src={thumbUrl}
+                                    alt={page.title}
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => handleImageError(e, rawThumb, mediaAssets)}
+                                    className="w-full h-full object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center text-stone-400">
+                                    <ImageIcon className="w-4 h-4" />
+                                  </div>
+                                )}
+                              </button>
+                            </td>
+
+                            <td className="p-3.5 align-middle max-w-sm">
+                              <div className="font-black text-stone-900 flex flex-wrap items-center gap-1.5">
+                                <span>{page.title}</span>
+                                {page.pageType === 'tour-city' && (
+                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                    Tour
+                                  </span>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => navigateToCityPage(page.slug)}
-                                className="p-1.5 rounded-lg text-stone-600 hover:text-[#9b0000] hover:bg-stone-100 cursor-pointer"
-                                title="Preview Live Page"
+                                className="text-[11px] font-mono text-[#9b0000] hover:underline flex items-center gap-1 mt-0.5 cursor-pointer text-left"
                               >
-                                <Eye className="w-4 h-4" />
+                                <span className="truncate max-w-xs">/{page.slug}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingPage(page)}
-                                className="p-1.5 rounded-lg text-stone-600 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
-                                title="Edit Content & SEO"
-                              >
-                                <Edit3 className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (window.confirm(`Delete "/${page.slug}"?`)) {
-                                    deleteCityPage(page.id);
-                                    setSelectedPageIds((prev) => prev.filter((id) => id !== page.id));
+                            </td>
+
+                            <td className="p-3.5 align-middle">
+                              <div className="font-bold text-stone-800">{page.cityName}</div>
+                              <div className="text-[11px] text-stone-500">
+                                {page.pageType === 'tour-city'
+                                  ? page.tourTitle || page.destinationName || 'Specific Tour'
+                                  : page.destinationName || 'All Tours Hub'}
+                              </div>
+                            </td>
+
+                            <td className="p-3.5 align-middle space-y-1">
+                              <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums flex-wrap">
+                                <span
+                                  className={
+                                    titleLen >= 35 && titleLen <= 65
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-700'
                                   }
-                                }}
-                                className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="Delete Page"
+                                >
+                                  Title: {titleLen}ch
+                                </span>
+                                <span className="text-stone-300">·</span>
+                                <span
+                                  className={
+                                    descLen >= 100 && descLen <= 165
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-700'
+                                  }
+                                >
+                                  Desc: {descLen}ch
+                                </span>
+                                {uniquenessStats.duplicateDescSet.has(
+                                  (page.seo?.metaDescription || '').trim().toLowerCase()
+                                ) && (
+                                  <span className="text-[10px] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                                    Dup Meta
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-stone-500 truncate max-w-xs">
+                                KW: {page.seo?.focusKeyword || '—'}
+                              </div>
+                            </td>
+
+                            <td className="p-3.5 align-middle">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateCityPage({
+                                    ...page,
+                                    status: page.status === 'published' ? 'draft' : 'published',
+                                    seo: {
+                                      ...page.seo,
+                                      noIndex: page.status === 'published',
+                                    },
+                                    updatedAt: new Date().toISOString(),
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                                  page.status === 'published'
+                                    ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                    : 'bg-stone-200 text-stone-700 hover:bg-stone-300'
+                                }`}
                               >
-                                <Trash2 className="w-4 h-4" />
+                                {page.status === 'published' ? 'Published' : 'Draft'}
                               </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            </td>
+
+                            <td className="p-3.5 align-middle text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToCityPage(page.slug)}
+                                  className="p-1.5 rounded-lg text-stone-600 hover:text-[#9b0000] hover:bg-stone-100 cursor-pointer"
+                                  title="Preview Live Page"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(page)}
+                                  className="px-2.5 py-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 font-bold cursor-pointer inline-flex items-center gap-1"
+                                  title="Edit Image, Content & SEO"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (window.confirm(`Delete "/${page.slug}"?`)) {
+                                      deleteCityPage(page.id);
+                                      setSelectedPageIds((prev) => prev.filter((id) => id !== page.id));
+                                    }
+                                  }}
+                                  className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Delete Page"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+
+              {/* Pagination */}
+              {totalManagePages > 1 && (
+                <div className="bg-white border border-stone-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs">
+                  <button
+                    type="button"
+                    disabled={safeManagePage <= 1}
+                    onClick={() => setManagePage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-40 disabled:cursor-not-allowed text-stone-800 font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+                  <span className="font-bold text-stone-600 tabular-nums">
+                    Page {safeManagePage} of {totalManagePages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeManagePage >= totalManagePages}
+                    onClick={() => setManagePage((p) => Math.min(totalManagePages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-40 disabled:cursor-not-allowed text-stone-800 font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2159,7 +2687,7 @@ export const CitySeoPagesManager: React.FC = () => {
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
               {editingPage.pageType === 'tour-city' && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-amber-950">
                   <div>
@@ -2178,6 +2706,121 @@ export const CitySeoPagesManager: React.FC = () => {
                   )}
                 </div>
               )}
+
+              {/* Prominent Hero & Social Share Image Editor right at top */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-stone-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#9b0000]" />
+                    Hero &amp; Social Share (OG) Image
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {editingLinkedTour?.coverImage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPage({
+                            ...editingPage,
+                            heroImage: editingLinkedTour.coverImage,
+                            seo: { ...editingPage.seo, ogImage: editingLinkedTour.coverImage },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-black cursor-pointer"
+                      >
+                        Use Tour Cover Pic
+                      </button>
+                    )}
+                    {(editingPage.heroImage || editingPage.seo?.ogImage) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPage({
+                            ...editingPage,
+                            heroImage: '',
+                            seo: { ...editingPage.seo, ogImage: '' },
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold cursor-pointer"
+                      >
+                        Clear Image
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(() => {
+                  const previewRaw = editingPage.heroImage || editingPage.seo?.ogImage || '';
+                  const previewSrc = previewRaw ? resolveDisplayImage(previewRaw, mediaAssets) : '';
+                  return (
+                    <div className="aspect-[16/9] max-h-48 w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-200 relative">
+                      {previewSrc ? (
+                        <img
+                          src={previewSrc}
+                          alt={editingPage.title}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleImageError(e, previewRaw, mediaAssets)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center text-stone-500 gap-1">
+                          <ImageIcon className="w-7 h-7 opacity-50" />
+                          <span className="text-[11px] font-semibold">No custom image set</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <UniversalImageUploader
+                  variant="compact"
+                  folder="city-pages"
+                  label="Upload New Image or Pick from R2 Library"
+                  currentUrl={editingPage.heroImage || editingPage.seo?.ogImage || ''}
+                  onImageSelected={(url) =>
+                    setEditingPage({
+                      ...editingPage,
+                      heroImage: url,
+                      seo: { ...editingPage.seo, ogImage: url },
+                    })
+                  }
+                  buttonLabel="Upload / Pick R2"
+                />
+
+                <input
+                  type="text"
+                  value={editingPage.heroImage || editingPage.seo?.ogImage || ''}
+                  onChange={(e) =>
+                    setEditingPage({
+                      ...editingPage,
+                      heroImage: e.target.value,
+                      seo: { ...editingPage.seo, ogImage: e.target.value },
+                    })
+                  }
+                  placeholder="Or paste direct image URL (https://...)"
+                  className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
+                />
+
+                {editingSiblingPages.length > 0 && (
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={applyImageToSiblings}
+                      onChange={(e) => setApplyImageToSiblings(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#9b0000] cursor-pointer shrink-0"
+                    />
+                    <span className="text-[11px] font-bold text-amber-950 leading-snug">
+                      Also apply this image to all {editingSiblingPages.length} other pages of{' '}
+                      <span className="underline">
+                        {editingPage.pageType === 'tour-city'
+                          ? editingPage.tourTitle || 'this tour'
+                          : editingPage.destinationName || 'this destination'}
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold text-stone-700 block mb-1">URL Slug</label>
@@ -2325,21 +2968,6 @@ export const CitySeoPagesManager: React.FC = () => {
                     className="w-full px-3 py-2 bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
                   />
                 </div>
-
-                <UniversalImageUploader
-                  variant="compact"
-                  folder="city-pages"
-                  label="Hero & Social Share (OG) Image"
-                  currentUrl={editingPage.seo.ogImage || editingPage.heroImage || ''}
-                  onImageSelected={(url) =>
-                    setEditingPage({
-                      ...editingPage,
-                      heroImage: url,
-                      seo: { ...editingPage.seo, ogImage: url },
-                    })
-                  }
-                  buttonLabel="Upload / Pick R2"
-                />
               </div>
 
               {/* FAQs Editor */}
@@ -2405,34 +3033,81 @@ export const CitySeoPagesManager: React.FC = () => {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-stone-200 flex items-center justify-end gap-2.5 bg-stone-50">
-              <button
-                type="button"
-                onClick={() => setEditingPage(null)}
-                className="px-4 py-2 rounded-xl bg-white border border-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
-              >
-                Cancel
-              </button>
+            <div className="px-4 sm:px-6 py-3.5 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2.5 bg-stone-50">
               <button
                 type="button"
                 onClick={() => {
-                  const updated: CityLandingPage = {
-                    ...editingPage,
-                    seo: {
-                      ...editingPage.seo,
-                      canonicalUrl: `https://holidayshunt.com/${editingPage.slug}`,
-                      noIndex: editingPage.status === 'draft',
-                    },
-                    updatedAt: new Date().toISOString(),
-                  };
-                  updateCityPage(updated);
-                  setEditingPage(null);
-                  showToast(`Saved updates for /${updated.slug}`);
+                  const targetId = editingOriginalId || editingPage.id;
+                  if (window.confirm(`Delete "/${editingPage.slug}"?`)) {
+                    deleteCityPage(targetId);
+                    setSelectedPageIds((prev) => prev.filter((id) => id !== targetId));
+                    setEditingPage(null);
+                    setEditingOriginalId(null);
+                    showToast(`Deleted /${editingPage.slug}`);
+                  }
                 }}
-                className="px-5 py-2 rounded-xl bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-black cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
               >
-                Save Changes
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Page</span>
               </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPage(null);
+                    setEditingOriginalId(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white border border-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextImg = editingPage.heroImage ?? editingPage.seo?.ogImage ?? '';
+                    const updated: CityLandingPage = {
+                      ...editingPage,
+                      heroImage: nextImg,
+                      seo: {
+                        ...editingPage.seo,
+                        ogImage: nextImg,
+                        canonicalUrl: `https://holidayshunt.com/${editingPage.slug}`,
+                        noIndex: editingPage.status === 'draft',
+                      },
+                      updatedAt: new Date().toISOString(),
+                    };
+                    updateCityPage(updated);
+
+                    if (applyImageToSiblings && editingSiblingPages.length > 0) {
+                      const siblingIds = editingSiblingPages.map((p) => p.id);
+                      updateCityPagesBulk(siblingIds, (p) => ({
+                        ...p,
+                        heroImage: nextImg,
+                        seo: {
+                          ...p.seo,
+                          ogImage: nextImg,
+                        },
+                        updatedAt: new Date().toISOString(),
+                      }));
+                      showToast(
+                        `Saved /${updated.slug} and updated image on ${siblingIds.length + 1} total pages.`
+                      );
+                    } else {
+                      showToast(`Saved updates for /${updated.slug}`);
+                    }
+                    setEditingPage(null);
+                    setEditingOriginalId(null);
+                    setApplyImageToSiblings(false);
+                  }}
+                  className="px-5 py-2 rounded-xl bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-black cursor-pointer"
+                >
+                  {applyImageToSiblings && editingSiblingPages.length > 0
+                    ? `Save & Update ${editingSiblingPages.length + 1} Pages`
+                    : 'Save Changes'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
