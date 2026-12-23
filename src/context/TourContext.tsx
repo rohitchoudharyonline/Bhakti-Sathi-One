@@ -1909,7 +1909,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const looksLikeCityLandingPath =
           Boolean(matchedCityPage) ||
           trimmedSeg.startsWith('tours-from/') ||
-          /^(tour-packages-from-|.+?-tour-(?:packages-)?from-)[a-z0-9-]+$/i.test(cleanSeg);
+          /^(tour-packages-from-|.+?-(?:tour|package|packages|trip|yatra|honeymoon)(?:-packages?)?-from-)[a-z0-9-]+$/i.test(cleanSeg);
 
         if (looksLikeCityLandingPath && cleanSeg) {
           setActiveView('traveler');
@@ -3407,6 +3407,9 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .replace(/(^-|-$)/g, '');
 
     const normalizeDestGroup = (p: CityLandingPage): string => {
+      if (p.pageType === 'tour-city' && (p.tourSlug || p.tourId || p.tourTitle)) {
+        return `tour::${normalizeSeg(p.tourSlug || p.tourId || p.tourTitle)}`;
+      }
       if (p.pageType === 'city-hub' || (!p.destinationSlug && !p.destinationName)) return 'city-hub';
       const raw = normalizeSeg(p.destinationSlug || p.destinationName);
       if (!raw) return 'city-hub';

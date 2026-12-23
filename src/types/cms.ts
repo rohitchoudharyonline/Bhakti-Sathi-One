@@ -187,12 +187,18 @@ export interface RedirectRule {
 export interface CityLandingPage {
   id: string;
   slug: string;
-  pageType: 'destination-city' | 'city-hub';
+  pageType: 'destination-city' | 'city-hub' | 'tour-city';
   cityName: string;
   citySlug: string;
   cityState: string;
+  isLocality?: boolean;
+  parentCity?: string;
   destinationSlug?: string;
   destinationName?: string;
+  tourId?: string;
+  tourSlug?: string;
+  tourTitle?: string;
+  tourDurationLabel?: string;
   title: string;
   subtitle?: string;
   introContent: string;

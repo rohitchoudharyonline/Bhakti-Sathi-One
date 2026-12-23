@@ -139,9 +139,33 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
     );
   }, [page, destinations, destinationList]);
 
+  // Resolve specific featured tour for tour-city pages
+  const featuredTour: TourPackage | null = useMemo(() => {
+    if (!page || page.pageType !== 'tour-city') return null;
+    return (
+      packages.find(
+        (pkg) =>
+          (page.tourId && pkg.id === page.tourId) ||
+          (page.tourSlug && pkg.slug.toLowerCase() === page.tourSlug.toLowerCase())
+      ) || null
+    );
+  }, [page, packages]);
+
   // Matching published tour packages
   const matchingPackages = useMemo(() => {
     const published = packages.filter((pkg) => !pkg.status || pkg.status === 'published');
+    if (page?.pageType === 'tour-city') {
+      const others = published.filter((pkg) => !featuredTour || pkg.id !== featuredTour.id);
+      if (resolvedDestination) {
+        const destMatched = others.filter((pkg) =>
+          matchPackageToDestination(pkg, resolvedDestination.slug, resolvedDestination)
+        );
+        if (destMatched.length > 0) {
+          return featuredTour ? [featuredTour, ...destMatched] : destMatched;
+        }
+      }
+      return featuredTour ? [featuredTour, ...others] : others;
+    }
     if (page?.pageType === 'destination-city' && resolvedDestination) {
       const matched = published.filter((pkg) =>
         matchPackageToDestination(pkg, resolvedDestination.slug, resolvedDestination)
@@ -150,7 +174,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
     }
     // For city-hub or when a destination currently has no tagged matches, feature top published tours
     return [...published].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
-  }, [packages, page, resolvedDestination]);
+  }, [packages, page, resolvedDestination, featuredTour]);
 
   const [selectedDuration, setSelectedDuration] = useState<'all' | 'short' | 'medium' | 'long'>('all');
   const [sortBy, setSortBy] = useState<'recommended' | 'price_low' | 'price_high'>('recommended');
@@ -167,7 +191,10 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
   const [leadSuccess, setLeadSuccess] = useState(false);
 
   const filteredPackages = useMemo(() => {
-    const filtered = matchingPackages.filter((pkg) => {
+    const baseList = featuredTour
+      ? matchingPackages.filter((pkg) => pkg.id !== featuredTour.id)
+      : matchingPackages;
+    const filtered = baseList.filter((pkg) => {
       const days = Number(pkg.durationDays || 0);
       if (selectedDuration === 'short') return days > 0 && days <= 4;
       if (selectedDuration === 'medium') return days >= 5 && days <= 7;
@@ -184,7 +211,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
       return 0;
     });
     return sorted;
-  }, [matchingPackages, selectedDuration, sortBy]);
+  }, [matchingPackages, featuredTour, selectedDuration, sortBy]);
 
   // Starting price
   const startingPrice = useMemo(() => {
@@ -668,14 +695,123 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
           </section>
         )}
 
+        {/* Specific Tour Spotlight Card (shown for tour-city SEO pages) */}
+        {featuredTour && (
+          <section className="rounded-3xl border border-[#9b0000]/25 bg-white overflow-hidden shadow-sm">
+            <div className="grid grid-cols-1 lg:grid-cols-12">
+              <div className="lg:col-span-5 relative aspect-[16/10] lg:aspect-auto bg-stone-200">
+                <img
+                  src={resolveDisplayImage(featuredTour.coverImage, mediaAssets)}
+                  alt={featuredTour.title}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => handleImageError(e, featuredTour.coverImage, mediaAssets)}
+                  className="w-full h-full object-cover"
+                />
+                <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[#9b0000] text-white text-[10px] font-black uppercase tracking-wider shadow">
+                  Featured Itinerary
+                </span>
+              </div>
+              <div className="lg:col-span-7 p-5 sm:p-7 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-stone-600">
+                    {featuredTour.durationDays > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-stone-100 text-stone-800 inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-[#9b0000]" />
+                        {`${featuredTour.durationNights || Math.max(0, Number(featuredTour.durationDays) - 1)}N / ${featuredTour.durationDays}D`}
+                      </span>
+                    )}
+                    {featuredTour.destination && (
+                      <span className="px-2.5 py-1 rounded-lg bg-stone-100 text-stone-800 inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#9b0000]" />
+                        {featuredTour.destination}
+                      </span>
+                    )}
+                    {featuredTour.tourType && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800">
+                        {featuredTour.tourType}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black text-stone-900 leading-snug">
+                    {featuredTour.title}
+                  </h2>
+                  {featuredTour.overview && (
+                    <p className="text-xs sm:text-sm text-stone-600 leading-relaxed line-clamp-3">
+                      {featuredTour.overview}
+                    </p>
+                  )}
+                  {(() => {
+                    const hlItems =
+                      Array.isArray(featuredTour.inclusions) && featuredTour.inclusions.length > 0
+                        ? featuredTour.inclusions.slice(0, 4)
+                        : Array.isArray(featuredTour.itinerary)
+                          ? featuredTour.itinerary.map((d) => d.title).filter(Boolean).slice(0, 4)
+                          : [];
+                    return hlItems.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                        {hlItems.map((hl, i) => (
+                          <div key={i} className="flex items-start gap-1.5 text-xs text-stone-700 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{hl}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null;
+                  })()}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-stone-100">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
+                      Package Pricing
+                    </span>
+                    {(() => {
+                      const fp = formatPackagePrice(
+                        featuredTour.price,
+                        featuredTour.discountedPrice,
+                        currency,
+                        featuredTour.priceOnRequest
+                      );
+                      return (
+                        <span className="text-lg font-black text-stone-900">
+                          {fp.isPriceOnRequest ? 'Price on Request' : fp.displayPrice}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigateToPackage(featuredTour.id)}
+                      className="px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-black text-white text-xs font-black transition cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <span>View Full Itinerary</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInquiryPackage(featuredTour)}
+                      className="px-4 py-2.5 rounded-xl bg-[#9b0000] hover:bg-[#7D0000] text-white text-xs font-black transition cursor-pointer"
+                    >
+                      Get Quote from {page.cityName}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Tour Packages Listing */}
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight">
-                {resolvedDestination
-                  ? `${resolvedDestination.name} Tour Packages from ${page.cityName}`
-                  : `Featured Holiday & Pilgrimage Packages from ${page.cityName}`}
+                {featuredTour
+                  ? `More ${resolvedDestination?.name || 'Recommended'} Packages from ${page.cityName}`
+                  : resolvedDestination
+                    ? `${resolvedDestination.name} Tour Packages from ${page.cityName}`
+                    : `Featured Holiday & Pilgrimage Packages from ${page.cityName}`}
               </h2>
               <p className="text-xs text-stone-500">
                 Click any itinerary card to view day-wise plan, hotel categories &amp; instant customization

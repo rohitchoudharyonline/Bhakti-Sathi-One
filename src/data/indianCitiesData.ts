@@ -2,6 +2,10 @@ import { DestinationMeta, matchPackageToDestination } from './destinationsData';
 import { TourPackage } from '../types/tour';
 import { CityLandingPage } from '../types/cms';
 
+import { EXTRA_INDIAN_CITIES, KOLKATA_LOCAL_AREAS } from './kolkataLocalAreas';
+
+export { KOLKATA_LOCAL_AREAS };
+
 export interface IndianMajorCity {
   name: string;
   slug: string;
@@ -12,6 +16,8 @@ export interface IndianMajorCity {
   airportCode: string;
   railwayStations: string;
   highwayCorridor: string;
+  isLocality?: boolean;
+  parentCity?: string;
 }
 
 const RAW_INDIAN_MAJOR_CITIES: IndianMajorCity[] = [
@@ -372,11 +378,23 @@ const RAW_INDIAN_MAJOR_CITIES: IndianMajorCity[] = [
   { name: 'Silvassa', slug: 'silvassa', state: 'Dadra & Nagar Haveli and Daman & Diu', region: 'West', tier: 'major', airportName: 'Surat International Airport', airportCode: 'STV', railwayStations: 'Vapi (VAPI)', highwayCorridor: 'NH-48 Industrial Link' },
 ];
 
-// Guarantee zero duplicate city slugs in the registry
+// Guarantee zero duplicate city slugs in the registry across all Indian cities + Kolkata local areas
+export const INDIAN_CITIES_ONLY: IndianMajorCity[] = (() => {
+  const seen = new Set<string>();
+  const unique: IndianMajorCity[] = [];
+  for (const city of [...RAW_INDIAN_MAJOR_CITIES, ...EXTRA_INDIAN_CITIES]) {
+    const key = city.slug.toLowerCase().trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(city);
+  }
+  return unique;
+})();
+
 export const INDIAN_MAJOR_CITIES: IndianMajorCity[] = (() => {
   const seen = new Set<string>();
   const unique: IndianMajorCity[] = [];
-  for (const city of RAW_INDIAN_MAJOR_CITIES) {
+  for (const city of [...INDIAN_CITIES_ONLY, ...KOLKATA_LOCAL_AREAS]) {
     const key = city.slug.toLowerCase().trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -403,6 +421,36 @@ export function buildCityLandingPageSlug(citySlug: string, destinationSlug?: str
   return `${cleanDest}-tour-packages-from-${cleanCity}`;
 }
 
+export function buildTourDisplayLabel(tour: TourPackage, customLabel?: string): string {
+  if (customLabel && customLabel.trim()) {
+    return customLabel.trim().replace(/\s*package$/i, '').trim();
+  }
+  const titleHead = String(tour.title || '').split('|')[0].trim();
+  if (titleHead) {
+    const cleaned = titleHead.replace(/\s*packages?$/i, '').trim();
+    if (cleaned) return cleaned;
+  }
+  const days = Number(tour.durationDays || 0);
+  const dest = String(tour.destination || '').split(',')[0].trim() || 'Holiday';
+  return days > 0 ? `${days} Days ${dest} Tour` : `${dest} Tour`;
+}
+
+export function buildTourCityLandingPageSlug(
+  citySlug: string,
+  tour: TourPackage,
+  customSlugPrefix?: string
+): string {
+  const cleanCity = slugifyCitySegment(citySlug);
+  const rawBase =
+    (customSlugPrefix && customSlugPrefix.trim()) ||
+    `${buildTourDisplayLabel(tour)} package`;
+  const cleanBase = slugifyCitySegment(rawBase);
+  const baseWithPackage = cleanBase.includes('package') || cleanBase.includes('tour')
+    ? cleanBase
+    : `${cleanBase}-tour-package`;
+  return `${baseWithPackage}-from-${cleanCity}`;
+}
+
 export function applyCitySeoTemplate(
   template: string,
   vars: {
@@ -416,9 +464,13 @@ export function applyCitySeoTemplate(
     agency: string;
     region?: string;
     bestSeason?: string;
+    tour?: string;
+    duration?: string;
   }
 ): string {
   return String(template || '')
+    .replace(/\{tour\}/gi, vars.tour || `${vars.destination} Tour`)
+    .replace(/\{duration\}/gi, vars.duration || '')
     .replace(/\{destination\}/gi, vars.destination)
     .replace(/\{city\}/gi, vars.city)
     .replace(/\{state\}/gi, vars.state)
@@ -788,6 +840,8 @@ export function generateCityLandingPageDraft(
     cityName: city.name,
     citySlug: city.slug,
     cityState: city.state,
+    isLocality: city.isLocality,
+    parentCity: city.parentCity,
     destinationSlug: dest?.slug,
     destinationName: dest ? destLabel : undefined,
     title,
@@ -803,6 +857,266 @@ export function generateCityLandingPageDraft(
     seo: {
       focusKeyword,
       secondaryKeywords,
+      metaTitle,
+      metaDescription,
+      ogTitle: metaTitle,
+      ogDescription: metaDescription,
+      ogImage: resolvedImage,
+      canonicalUrl,
+      noIndex: false,
+    },
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+const TOUR_META_TITLE_VARIANTS = [
+  '{tour} from {city}',
+  '{tour} Package from {city}',
+  '{tour} from {city} | {agency}',
+  'Book {tour} from {city}',
+  '{tour} ex {city} ({duration})',
+  '{tour} from {city} — Custom Plan',
+  '{city}: {tour} Package',
+  '{tour} from {city} — Private Cab',
+];
+
+const TOUR_META_DESC_VARIANTS = [
+  'Book the {tour} package from {city}. Convenient departures via {airportCode}, verified hotels, private cab transfers & custom quote from {agency}.',
+  'Planning the {tour} from {city}? Includes handpicked stays, dedicated driver & day-wise itinerary timed to {airportCode} flights. Get a quote.',
+  'Reserve your {tour} ({duration}) from {city}, {state}. Private sightseeing, flexible meal options & local trip experts by {agency}.',
+  'Customize the {tour} package from {city}. Direct pickup coordination for {airportCode} & rail travelers, clean stays & 24/7 trip support.',
+  'Explore our {tour} from {city} with private vehicle transfers, comfortable hotels & easy customization for families, couples & groups.',
+  'Travel on the {tour} from {city} ({state}) with inspected hotels, flexible pace & personalized assistance from {agency} on WhatsApp.',
+  '{tour} package for guests from {city}. Seamless {airportCode} flight or {railway} arrival coordination, private cab & custom itinerary.',
+  'Tailor-made {tour} departing {city}. Choose your hotel category, meal plan & travel dates with round-the-clock support from {agency}.',
+];
+
+const TOUR_INTRO_VARIANTS = [
+  'Our {tour} ({duration}) is designed for travelers from {city} who want a smooth, end-to-end {destination} holiday without juggling bookings. Whether flying out of {airport} ({airportCode}) or starting via {railway}, {agency} aligns every hotel check-in, private cab pickup, and sightseeing stop around your schedule.',
+  'Guests booking the {tour} from {city}, {state} enjoy handpicked stays, a dedicated private vehicle, and a relaxed day-wise itinerary covering top {destination} highlights. Request a personalized quotation to customize room categories, meal plans, and flight or train timing.',
+  'If you are planning the {tour} departing from {city}, our travel specialists handle every detail—from arrival coordination linked with {airportCode} and {railway} to verified hotels and local ground assistance throughout your {duration} journey.',
+  'Tailored for families, couples, and small groups in {city}, the {tour} combines comfortable stays, flexible sightseeing, and reliable chauffeur-driven transfers across {destination}. Share your dates on WhatsApp for a custom itinerary crafted by {agency}.',
+  'Start your {destination} getaway right from {city} with the {tour} ({duration}). Timed smoothly around departures from {airport} ({airportCode}) and nearby rail or metro hubs ({railway}), every trip includes verified properties and 24/7 coordinator support.',
+];
+
+const TOUR_SUBTITLE_VARIANTS = [
+  '{duration} curated itinerary with private cab, verified stays & custom quote for {city} travelers.',
+  'Tailor-made {destination} holiday departing {city} — flights/rail coordinated & 24/7 support.',
+  'Flexible family, honeymoon & group departures for {city}, {state} guests.',
+  'Direct arrival pickup, inspected hotels & personalized {duration} sightseeing plan.',
+];
+
+export interface TourCityTemplateOptions extends CityLandingTemplateOptions {
+  customTourLabel?: string;
+  customTourSlugPrefix?: string;
+}
+
+export function generateUniqueTourSeoSnippetForCity(
+  city: IndianMajorCity,
+  tour: TourPackage,
+  dest: DestinationMeta | null,
+  agency = 'Holidays Hunt',
+  variantOffset = 0,
+  customTourLabel?: string
+) {
+  const tourLabel = buildTourDisplayLabel(tour, customTourLabel);
+  const destLabel = dest ? buildDestinationDisplayLabel(dest) : (String(tour.destination || '').split(',')[0].trim() || 'Holiday');
+  const durationLabel = tour.durationDays
+    ? `${tour.durationNights || Math.max(0, Number(tour.durationDays) - 1)}N/${tour.durationDays}D`
+    : 'Custom Duration';
+
+  const seed = hashSeed(`${tour.slug || tour.id}::${city.slug}`) + Math.max(0, variantOffset);
+  const vars = {
+    tour: tourLabel,
+    duration: durationLabel,
+    destination: destLabel,
+    city: city.name,
+    state: city.state,
+    region: city.region,
+    bestSeason: dest?.bestSeason || 'year-round',
+    airport: city.airportName,
+    airportCode: city.airportCode,
+    railway: city.railwayStations,
+    price: '',
+    agency,
+  };
+
+  const rawMetaTitle = applyCitySeoTemplate(
+    TOUR_META_TITLE_VARIANTS[seed % TOUR_META_TITLE_VARIANTS.length],
+    vars
+  );
+  const metaTitle = clampSeoLength(stripRatesFromText(rawMetaTitle), 62);
+
+  const rawMetaDesc = applyCitySeoTemplate(
+    TOUR_META_DESC_VARIANTS[(seed + 3) % TOUR_META_DESC_VARIANTS.length],
+    vars
+  );
+  const metaDescription = clampSeoLength(stripRatesFromText(rawMetaDesc), 158);
+
+  const tourHighlights = Array.isArray(tour.itinerary)
+    ? tour.itinerary.map((d) => d.title).filter(Boolean).slice(0, 3)
+    : [];
+  const fallbackInclusions = Array.isArray(tour.inclusions) ? tour.inclusions.slice(0, 3) : [];
+  const highlightItems = tourHighlights.length > 0 ? tourHighlights : fallbackInclusions;
+  const highlightLine = highlightItems.length > 0
+    ? ` Key highlights include ${highlightItems.join(', ')}.`
+    : '';
+  const overviewSnippet = tour.overview
+    ? ` ${String(tour.overview).replace(/\s+/g, ' ').trim().slice(0, 170).replace(/[.!?,;:\s]+$/, '')}.`
+    : '';
+
+  const introContent = stripRatesFromText(
+    applyCitySeoTemplate(TOUR_INTRO_VARIANTS[(seed + 1) % TOUR_INTRO_VARIANTS.length], vars) +
+      highlightLine +
+      overviewSnippet
+  );
+  const subtitle = stripRatesFromText(
+    applyCitySeoTemplate(TOUR_SUBTITLE_VARIANTS[(seed + 2) % TOUR_SUBTITLE_VARIANTS.length], vars)
+  );
+  const focusKeyword = `${tourLabel} from ${city.name}`.toLowerCase();
+  const secondaryKeywords = [
+    `${tourLabel} package from ${city.name}`,
+    `${destLabel} tour from ${city.name}`,
+    `${durationLabel} ${destLabel} itinerary`,
+    city.isLocality ? `${destLabel} travel agent near ${city.name}` : `${destLabel} holiday package ex ${city.name}`,
+    `custom ${destLabel} trip from ${city.name}`,
+  ].join(', ');
+
+  return {
+    metaTitle,
+    metaDescription,
+    focusKeyword,
+    secondaryKeywords,
+    introContent,
+    subtitle,
+  };
+}
+
+export function generateTourCityLandingPageDraft(
+  city: IndianMajorCity,
+  tour: TourPackage,
+  dest: DestinationMeta | null,
+  options: TourCityTemplateOptions = {}
+): CityLandingPage {
+  const now = new Date().toISOString();
+  const agency = options.agencyName?.trim() || 'Holidays Hunt';
+  const useUnique = options.useUniqueVariations !== false;
+  const tourLabel = buildTourDisplayLabel(tour, options.customTourLabel);
+  const destLabel = dest
+    ? buildDestinationDisplayLabel(dest)
+    : (String(tour.destination || '').split(',')[0].trim() || 'Holiday');
+  const durationLabel = tour.durationDays
+    ? `${tour.durationNights || Math.max(0, Number(tour.durationDays) - 1)}N/${tour.durationDays}D`
+    : 'Custom Duration';
+  const slug = buildTourCityLandingPageSlug(city.slug, tour, options.customTourSlugPrefix);
+
+  const vars = {
+    tour: tourLabel,
+    duration: durationLabel,
+    destination: destLabel,
+    city: city.name,
+    state: city.state,
+    region: city.region,
+    bestSeason: dest?.bestSeason || 'year-round',
+    airport: city.airportName,
+    airportCode: city.airportCode,
+    railway: city.railwayStations,
+    price: '',
+    agency,
+  };
+
+  const uniqueSeo = generateUniqueTourSeoSnippetForCity(
+    city,
+    tour,
+    dest,
+    agency,
+    0,
+    options.customTourLabel
+  );
+
+  const defaultH1 = `${tourLabel} Package from ${city.name}`;
+  const title = options.titleTemplate
+    ? stripRatesFromText(applyCitySeoTemplate(options.titleTemplate, vars))
+    : defaultH1;
+
+  const metaTitle =
+    !useUnique && options.metaTitleTemplate
+      ? clampSeoLength(stripRatesFromText(applyCitySeoTemplate(options.metaTitleTemplate, vars)), 60, ` | ${agency}`)
+      : uniqueSeo.metaTitle;
+
+  const metaDescription =
+    !useUnique && options.metaDescriptionTemplate
+      ? clampSeoLength(stripRatesFromText(applyCitySeoTemplate(options.metaDescriptionTemplate, vars)), 158)
+      : uniqueSeo.metaDescription;
+
+  const focusKeyword =
+    !useUnique && options.focusKeywordTemplate
+      ? applyCitySeoTemplate(options.focusKeywordTemplate, vars)
+      : uniqueSeo.focusKeyword;
+
+  const destAirport = dest?.guide?.nearestAirport || tour.startLocation || 'the destination airport';
+  const destRail = dest?.guide?.nearestRailway || 'the nearest major railway junction';
+
+  const howToReachByAir = `From ${city.name} (${city.state}), board direct or 1-stop flights via ${city.airportName} (${city.airportCode}) to ${destAirport}. ${agency} coordinates arrival pickups for your ${tourLabel} (${durationLabel}).`;
+  const howToReachByTrain = `Travelers departing ${city.name} can connect through ${city.railwayStations} toward ${destRail}, with private station-to-hotel cab transfer included in your itinerary.`;
+  const howToReachByRoad = `Local connectivity via ${city.highwayCorridor}. Private chauffeur-driven Sedan, Innova Crysta, or Tempo Traveller options can be customized for your group.`;
+
+  const faqs: Array<{ question: string; answer: string }> = [
+    {
+      question: `What is covered in the ${tourLabel} package from ${city.name}?`,
+      answer: `This ${durationLabel} itinerary includes curated sightseeing, private transfers, and verified hotel stays tailored for ${city.name} guests. Reach out to ${agency} for a personalized quote including optional flights from ${city.airportCode} or train tickets.`,
+    },
+    {
+      question: `Can I customize the ${tourLabel} departing from ${city.name}?`,
+      answer: `Yes. You can adjust travel dates, upgrade hotel star categories, customize meal plans (veg, Jain, or breakfast & dinner), choose your preferred cab type, or add extra nights for a relaxed pace.`,
+    },
+    {
+      question: `How do travelers from ${city.name} reach ${destLabel} for this tour?`,
+      answer: `You can fly from ${city.airportName} (${city.airportCode}) to ${destAirport} or use rail/metro connections via ${city.railwayStations}. Our local coordinator tracks your arrival for a smooth pickup.`,
+    },
+    {
+      question: `Is the ${tourLabel} suitable for families, couples, and groups from ${city.name}?`,
+      answer: `Yes. ${agency} configures rooms, sightseeing pace, and private vehicles specifically for families, honeymooners, senior citizens, and private groups departing ${city.name}.`,
+    },
+  ];
+
+  const resolvedImage =
+    options.ogImageOverride?.trim() ||
+    tour.coverImage ||
+    dest?.ogImage ||
+    dest?.heroImage ||
+    '';
+  const canonicalUrl = `https://holidayshunt.com/${slug}`;
+
+  return {
+    id: `city-page-${slug}`,
+    slug,
+    pageType: 'tour-city',
+    cityName: city.name,
+    citySlug: city.slug,
+    cityState: city.state,
+    isLocality: city.isLocality,
+    parentCity: city.parentCity,
+    destinationSlug: dest?.slug,
+    destinationName: destLabel,
+    tourId: tour.id,
+    tourSlug: tour.slug,
+    tourTitle: tourLabel,
+    tourDurationLabel: durationLabel,
+    title,
+    subtitle: uniqueSeo.subtitle,
+    introContent: uniqueSeo.introContent,
+    howToReachByAir,
+    howToReachByTrain,
+    howToReachByRoad,
+    bestTimeTip: tour.bestTimeToVisit || dest?.bestSeason || 'Year-round customizable departures',
+    heroImage: resolvedImage,
+    faqs,
+    status: options.status || 'published',
+    seo: {
+      focusKeyword,
+      secondaryKeywords: uniqueSeo.secondaryKeywords,
       metaTitle,
       metaDescription,
       ogTitle: metaTitle,
