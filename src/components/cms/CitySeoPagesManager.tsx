@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useTours } from '../../context/TourContext';
+import { syncCityPagesToServer } from '../../services/contentSyncService';
 import { CityLandingPage } from '../../types/cms';
 import { DestinationMeta } from '../../data/destinationsData';
 import {
@@ -94,49 +95,176 @@ export const CitySeoPagesManager: React.FC = () => {
 
   const [subTab, setSubTab] = useState<'generator' | 'manage'>('generator');
   const [notice, setNotice] = useState<string | null>(null);
+  const [citySyncStatus, setCitySyncStatus] = useState<{
+    state: 'idle' | 'uploading' | 'done' | 'error';
+    uploaded?: number;
+    total?: number;
+    error?: string;
+  }>({ state: 'idle' });
+
+  useEffect(() => {
+    const onCitySync = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        state: 'uploading' | 'done' | 'error';
+        uploaded?: number;
+        total?: number;
+        error?: string;
+      }>).detail;
+      if (!detail?.state) return;
+      setCitySyncStatus(detail);
+      if (detail.state === 'done') {
+        setTimeout(() => {
+          setCitySyncStatus((prev) => (prev.state === 'done' ? { state: 'idle' } : prev));
+        }, 5000);
+      }
+    };
+    window.addEventListener('holidayshunt_city_sync_status', onCitySync);
+    return () => window.removeEventListener('holidayshunt_city_sync_status', onCitySync);
+  }, []);
 
   const destinationList = useMemo(
     () => Object.values(destinations || {}) as DestinationMeta[],
     [destinations]
   );
 
-  // Surface destination names used in Tour Packages that haven't been created in Destinations Manager yet (e.g. Thailand)
+  // Surface ONLY main destinations (never sub-cities) used in Tour Packages that haven't been created in Destinations Manager yet.
+  // For example: "Bangkok" / "Pattaya" / "Phuket" -> "Thailand"; "Srinagar" / "Katra" -> "Jammu & Kashmir"; "Dalhousie" -> "Himachal Pradesh".
   const missingTourDestinations = useMemo(() => {
     const existingKeys = new Set<string>();
+    const existingMainSlugs = new Set<string>();
     destinationList.forEach((d) => {
-      existingKeys.add(d.slug.toLowerCase());
+      const dSlug = d.slug.toLowerCase();
+      existingKeys.add(dSlug);
       existingKeys.add(d.name.toLowerCase());
       existingKeys.add(slugifyCitySegment(d.name));
+      if (dSlug.includes('kashmir')) existingMainSlugs.add('jammu-kashmir');
+      if (dSlug.includes('himachal')) existingMainSlugs.add('himachal-pradesh');
+      if (dSlug.includes('uttarakhand') || dSlug.includes('uttaranchal')) existingMainSlugs.add('uttarakhand');
+      if (dSlug.includes('andaman')) existingMainSlugs.add('andaman');
+      if (dSlug.includes('dubai') || dSlug.includes('uae') || dSlug.includes('united-arab-emirates')) existingMainSlugs.add('dubai');
+      if (dSlug.includes('thailand')) existingMainSlugs.add('thailand');
+      if (dSlug.includes('bali')) existingMainSlugs.add('bali');
+      if (dSlug.includes('sri-lanka') || dSlug.includes('srilanka')) existingMainSlugs.add('sri-lanka');
+      if (dSlug.includes('nepal')) existingMainSlugs.add('nepal');
+      if (dSlug.includes('bhutan')) existingMainSlugs.add('bhutan');
+      if (dSlug.includes('vietnam')) existingMainSlugs.add('vietnam');
+      if (dSlug.includes('malaysia')) existingMainSlugs.add('malaysia');
+      if (dSlug.includes('singapore')) existingMainSlugs.add('singapore');
+      if (dSlug.includes('maldives')) existingMainSlugs.add('maldives');
+      if (dSlug.includes('ladakh') || dSlug.includes('leh')) existingMainSlugs.add('ladakh');
+      if (dSlug.includes('rajasthan')) existingMainSlugs.add('rajasthan');
+      if (dSlug.includes('kerala')) existingMainSlugs.add('kerala');
+      if (dSlug.includes('goa')) existingMainSlugs.add('goa');
+      if (dSlug.includes('sikkim')) existingMainSlugs.add('sikkim');
+      if (dSlug.includes('darjeeling')) existingMainSlugs.add('darjeeling');
     });
 
-    const internationalHints = new Set([
-      'thailand', 'dubai', 'uae', 'bali', 'indonesia', 'singapore', 'malaysia',
-      'maldives', 'vietnam', 'sri lanka', 'nepal', 'bhutan', 'europe', 'switzerland',
-      'paris', 'france', 'italy', 'turkey', 'azerbaijan', 'georgia', 'kazakhstan',
-      'uzbekistan', 'japan', 'korea', 'australia', 'egypt', 'mauritius', 'oman', 'baku',
-    ]);
+    type MainDestDef = { name: string; slug: string; isInternational: boolean; aliases: string[] };
+    const MAIN_DESTINATIONS: MainDestDef[] = [
+      // International Main Destinations
+      { name: 'Thailand', slug: 'thailand', isInternational: true, aliases: ['thailand', 'bangkok', 'pattaya', 'phuket', 'krabi', 'koh samui', 'koh-samui', 'chiang mai', 'chiang-mai', 'ayutthaya', 'hua hin', 'phi phi', 'coral island'] },
+      { name: 'Dubai', slug: 'dubai', isInternational: true, aliases: ['dubai', 'uae', 'united arab emirates', 'abu dhabi', 'abu-dhabi', 'sharjah', 'ras al khaimah', 'ajman', 'fujairah'] },
+      { name: 'Bali', slug: 'bali', isInternational: true, aliases: ['bali', 'indonesia', 'ubud', 'seminyak', 'kuta', 'canggu', 'nusa dua', 'nusa penida', 'gili', 'uluwatu'] },
+      { name: 'Singapore', slug: 'singapore', isInternational: true, aliases: ['singapore', 'sentosa'] },
+      { name: 'Malaysia', slug: 'malaysia', isInternational: true, aliases: ['malaysia', 'kuala lumpur', 'kuala-lumpur', 'langkawi', 'penang', 'genting', 'cameron highlands'] },
+      { name: 'Maldives', slug: 'maldives', isInternational: true, aliases: ['maldives', 'male', 'maafushi', 'hulhumale'] },
+      { name: 'Vietnam', slug: 'vietnam', isInternational: true, aliases: ['vietnam', 'hanoi', 'ho chi minh', 'da nang', 'ha long', 'halong', 'phu quoc', 'nha trang', 'sapa', 'hoi an'] },
+      { name: 'Sri Lanka', slug: 'sri-lanka', isInternational: true, aliases: ['sri lanka', 'sri-lanka', 'srilanka', 'colombo', 'kandy', 'bentota', 'nuwara eliya', 'galle', 'ella', 'mirissa', 'sigiriya'] },
+      { name: 'Nepal', slug: 'nepal', isInternational: true, aliases: ['nepal', 'kathmandu', 'pokhara', 'chitwan', 'nagarkot', 'lumbini', 'janakpur', 'muktinath'] },
+      { name: 'Bhutan', slug: 'bhutan', isInternational: true, aliases: ['bhutan', 'thimphu', 'paro', 'punakha', 'phuentsholing'] },
+      { name: 'Azerbaijan', slug: 'azerbaijan', isInternational: true, aliases: ['azerbaijan', 'baku', 'gabala', 'shahdag'] },
+      { name: 'Georgia', slug: 'georgia', isInternational: true, aliases: ['georgia', 'tbilisi', 'batumi', 'kazbegi'] },
+      { name: 'Kazakhstan', slug: 'kazakhstan', isInternational: true, aliases: ['kazakhstan', 'almaty', 'astana'] },
+      { name: 'Uzbekistan', slug: 'uzbekistan', isInternational: true, aliases: ['uzbekistan', 'tashkent', 'samarkand', 'bukhara'] },
+      { name: 'Turkey', slug: 'turkey', isInternational: true, aliases: ['turkey', 'turkiye', 'istanbul', 'cappadocia', 'antalya', 'pamukkale'] },
+      { name: 'Switzerland', slug: 'switzerland', isInternational: true, aliases: ['switzerland', 'zurich', 'lucerne', 'interlaken', 'geneva', 'zermatt'] },
+      { name: 'France', slug: 'france', isInternational: true, aliases: ['france', 'paris', 'nice', 'lyon'] },
+      { name: 'Italy', slug: 'italy', isInternational: true, aliases: ['italy', 'rome', 'venice', 'milan', 'florence'] },
+      { name: 'Europe', slug: 'europe', isInternational: true, aliases: ['europe'] },
+      { name: 'Japan', slug: 'japan', isInternational: true, aliases: ['japan', 'tokyo', 'osaka', 'kyoto'] },
+      { name: 'South Korea', slug: 'south-korea', isInternational: true, aliases: ['south korea', 'korea', 'seoul', 'busan', 'jeju'] },
+      { name: 'Australia', slug: 'australia', isInternational: true, aliases: ['australia', 'sydney', 'melbourne', 'gold coast'] },
+      { name: 'Egypt', slug: 'egypt', isInternational: true, aliases: ['egypt', 'cairo', 'sharm el sheikh', 'luxor', 'hurghada'] },
+      { name: 'Mauritius', slug: 'mauritius', isInternational: true, aliases: ['mauritius', 'port louis'] },
+      { name: 'Oman', slug: 'oman', isInternational: true, aliases: ['oman', 'muscat', 'salalah'] },
+
+      // Domestic Indian Main Destinations
+      { name: 'Jammu & Kashmir', slug: 'jammu-kashmir', isInternational: false, aliases: ['jammu & kashmir', 'jammu and kashmir', 'jammu-kashmir', 'kashmir', 'srinagar', 'katra', 'gulmarg', 'pahalgam', 'sonamarg', 'jammu', 'patnitop', 'vaishno devi', 'vaishno-devi', 'shiv khori', 'yusmarg', 'doodhpathri', 'gurez', 'bhaderwah'] },
+      { name: 'Himachal Pradesh', slug: 'himachal-pradesh', isInternational: false, aliases: ['himachal pradesh', 'himachal-pradesh', 'himachal', 'shimla', 'manali', 'dharamshala', 'dalhousie', 'kasol', 'kullu', 'spiti', 'kaza', 'mcleodganj', 'mcleod ganj', 'chamba', 'khajjiar', 'kinnaur', 'kufri', 'rohtang', 'bir billing', 'tirthan'] },
+      { name: 'Ladakh', slug: 'ladakh', isInternational: false, aliases: ['ladakh', 'leh', 'leh ladakh', 'nubra', 'pangong', 'kargil', 'zanskar', 'tso moriri', 'drass'] },
+      { name: 'Uttarakhand', slug: 'uttarakhand', isInternational: false, aliases: ['uttarakhand', 'uttaranchal', 'nainital', 'mussoorie', 'rishikesh', 'haridwar', 'dehradun', 'jim corbett', 'corbett', 'kedarnath', 'badrinath', 'gangotri', 'yamunotri', 'auli', 'chopta', 'ranikhet', 'almora', 'binsar', 'kausani', 'char dham', 'chardham', 'do dham'] },
+      { name: 'Rajasthan', slug: 'rajasthan', isInternational: false, aliases: ['rajasthan', 'jaipur', 'udaipur', 'jodhpur', 'jaisalmer', 'pushkar', 'ajmer', 'mount abu', 'ranthambore', 'bikaner', 'chittorgarh'] },
+      { name: 'Kerala', slug: 'kerala', isInternational: false, aliases: ['kerala', 'munnar', 'alleppey', 'alappuzha', 'kochi', 'cochin', 'thekkady', 'kovalam', 'wayanad', 'kumarakom', 'varkala', 'trivandrum', 'thiruvananthapuram'] },
+      { name: 'Goa', slug: 'goa', isInternational: false, aliases: ['goa', 'north goa', 'south goa', 'panaji', 'calangute', 'baga', 'candolim', 'anjuna'] },
+      { name: 'Sikkim', slug: 'sikkim', isInternational: false, aliases: ['sikkim', 'gangtok', 'lachung', 'lachen', 'pelling', 'ravangla', 'namchi', 'zuluk'] },
+      { name: 'Darjeeling', slug: 'darjeeling', isInternational: false, aliases: ['darjeeling', 'kalimpong', 'kurseong', 'mirik'] },
+      { name: 'Meghalaya', slug: 'meghalaya', isInternational: false, aliases: ['meghalaya', 'shillong', 'cherrapunji', 'sohra', 'dawki', 'mawlynnong'] },
+      { name: 'Assam', slug: 'assam', isInternational: false, aliases: ['assam', 'guwahati', 'kaziranga', 'majuli', 'kamakhya'] },
+      { name: 'Arunachal Pradesh', slug: 'arunachal-pradesh', isInternational: false, aliases: ['arunachal pradesh', 'arunachal', 'tawang', 'dirang', 'bomdila'] },
+      { name: 'Andaman', slug: 'andaman', isInternational: false, aliases: ['andaman', 'andaman & nicobar', 'port blair', 'havelock', 'neil island', 'swaraj dweep', 'shaheed dweep', 'baratang', 'diglipur'] },
+      { name: 'Tamil Nadu', slug: 'tamil-nadu', isInternational: false, aliases: ['tamil nadu', 'ooty', 'kodaikanal', 'coonoor', 'rameswaram', 'kanyakumari', 'madurai', 'chennai', 'mahabalipuram'] },
+      { name: 'Karnataka', slug: 'karnataka', isInternational: false, aliases: ['karnataka', 'coorg', 'mysore', 'mysuru', 'hampi', 'chikmagalur', 'gokarna', 'kabini', 'bengaluru', 'bangalore'] },
+      { name: 'Maharashtra', slug: 'maharashtra', isInternational: false, aliases: ['maharashtra', 'shirdi', 'mahabaleshwar', 'lonavala', 'khandala', 'alibaug', 'mumbai', 'pune', 'aurangabad', 'ajanta', 'ellora', 'nashik'] },
+      { name: 'Uttar Pradesh', slug: 'uttar-pradesh', isInternational: false, aliases: ['uttar pradesh', 'varanasi', 'ayodhya', 'prayagraj', 'agra', 'mathura', 'vrindavan', 'lucknow', 'kashi'] },
+      { name: 'Gujarat', slug: 'gujarat', isInternational: false, aliases: ['gujarat', 'dwarka', 'somnath', 'gir', 'sasan gir', 'rann of kutch', 'kutch', 'bhuj', 'ahmedabad', 'statue of unity', 'kevadia'] },
+      { name: 'Madhya Pradesh', slug: 'madhya-pradesh', isInternational: false, aliases: ['madhya pradesh', 'ujjain', 'omkareshwar', 'indore', 'bhopal', 'khajuraho', 'pachmarhi', 'kanha', 'bandhavgarh', 'pench'] },
+      { name: 'Odisha', slug: 'odisha', isInternational: false, aliases: ['odisha', 'orissa', 'puri', 'konark', 'bhubaneswar', 'chilika', 'daringbadi'] },
+      { name: 'Andhra Pradesh', slug: 'andhra-pradesh', isInternational: false, aliases: ['andhra pradesh', 'tirupati', 'araku', 'visakhapatnam', 'vizag', 'srisailam'] },
+      { name: 'Telangana', slug: 'telangana', isInternational: false, aliases: ['telangana', 'hyderabad', 'ramoji', 'warangal'] },
+      { name: 'West Bengal', slug: 'west-bengal', isInternational: false, aliases: ['west bengal', 'sundarbans', 'digha', 'mandarmani', 'shantiniketan', 'dooars', 'kolkata', 'bishnupur', 'purulia'] },
+      { name: 'Lakshadweep', slug: 'lakshadweep', isInternational: false, aliases: ['lakshadweep', 'agatti', 'bangaram', 'kavaratti'] },
+    ];
+
+    const aliasToMain = new Map<string, MainDestDef>();
+    for (const def of MAIN_DESTINATIONS) {
+      aliasToMain.set(def.slug, def);
+      aliasToMain.set(def.name.toLowerCase(), def);
+      for (const alias of def.aliases) {
+        aliasToMain.set(alias.toLowerCase(), def);
+        aliasToMain.set(slugifyCitySegment(alias), def);
+      }
+    }
+
+    const resolveMainDest = (raw: string): MainDestDef | null => {
+      const lower = raw.toLowerCase().trim();
+      const slug = slugifyCitySegment(raw);
+      return aliasToMain.get(lower) || aliasToMain.get(slug) || null;
+    };
 
     const found = new Map<string, { name: string; slug: string; count: number; coverImage: string; isInternational: boolean }>();
     for (const pkg of packages) {
-      const rawDest = String(pkg.destination || '').split(',')[0].trim();
+      const rawDest = String(pkg.destination || '').trim();
       if (!rawDest || rawDest.length < 2) continue;
-      const slug = slugifyCitySegment(rawDest);
-      const lower = rawDest.toLowerCase();
-      if (!slug || existingKeys.has(slug) || existingKeys.has(lower)) continue;
-      if (slug === 'kashmir' && existingKeys.has('jammu-kashmir')) continue;
-      if (slug === 'himachal-pradesh' && existingKeys.has('himachal')) continue;
-      const existing = found.get(slug);
-      if (existing) {
-        existing.count += 1;
-        if (!existing.coverImage && pkg.coverImage) existing.coverImage = pkg.coverImage;
-      } else {
-        found.set(slug, {
-          name: rawDest,
-          slug,
-          count: 1,
-          coverImage: pkg.coverImage || '',
-          isInternational: internationalHints.has(lower) || internationalHints.has(slug),
-        });
+
+      // Split on commas or slashes so "Dharamshala/Dalhousie" or "Bangkok, Pattaya" map cleanly to their main destination(s)
+      const tokens = rawDest.split(/[,/]+/).map((t) => t.trim()).filter((t) => t.length >= 2);
+      const seenForPkg = new Set<string>();
+
+      for (const token of tokens) {
+        const mainDef = resolveMainDest(token);
+        if (!mainDef) continue; // Only surface known MAIN destinations — never sub-cities!
+        if (
+          existingMainSlugs.has(mainDef.slug) ||
+          existingKeys.has(mainDef.slug) ||
+          existingKeys.has(mainDef.name.toLowerCase()) ||
+          seenForPkg.has(mainDef.slug)
+        ) {
+          continue;
+        }
+        seenForPkg.add(mainDef.slug);
+        const existing = found.get(mainDef.slug);
+        if (existing) {
+          existing.count += 1;
+          if (!existing.coverImage && pkg.coverImage) existing.coverImage = pkg.coverImage;
+        } else {
+          found.set(mainDef.slug, {
+            name: mainDef.name,
+            slug: mainDef.slug,
+            count: 1,
+            coverImage: pkg.coverImage || '',
+            isInternational: mainDef.isInternational,
+          });
+        }
       }
     }
     return Array.from(found.values()).sort((a, b) => b.count - a.count);
@@ -1193,6 +1321,35 @@ export const CitySeoPagesManager: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {citySyncStatus.state === 'uploading' && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <RefreshCw className="w-4 h-4 text-amber-600 animate-spin shrink-0" />
+            <span>
+              Saving {cityPages.length} SEO pages to live server ({citySyncStatus.uploaded || 0}/{citySyncStatus.total || '?'} parts). Please keep this tab open until complete.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {citySyncStatus.state === 'error' && (
+        <div className="bg-red-50 border border-red-200 text-red-900 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              Server save did not finish: {citySyncStatus.error || 'Network interrupted'}. Your pages are safe in this browser.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => { void syncCityPagesToServer(cityPages); }}
+            className="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer"
+          >
+            Retry Save
+          </button>
+        </div>
+      )}
+
       {notice && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">

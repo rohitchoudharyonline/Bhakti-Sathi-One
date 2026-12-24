@@ -2130,22 +2130,23 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         };
 
+        let localCities: CityLandingPage[] = [];
         const cp = localStorage.getItem(STORAGE_KEYS.CITY_PAGES);
-        let appliedCities = false;
         if (cp) {
           const parsed = JSON.parse(cp);
           if (Array.isArray(parsed) && parsed.length > 0) {
+            localCities = parsed;
             applyLoadedCities(parsed);
-            appliedCities = true;
           }
         }
-        if (!appliedCities) {
-          void loadCityPagesFromIdb().then((idbCities) => {
-            if (Array.isArray(idbCities) && idbCities.length > 0 && cityPagesRef.current.length === 0) {
+        // Always check IndexedDB too in case localStorage was truncated by the 5MB quota
+        void loadCityPagesFromIdb().then((idbCities) => {
+          if (Array.isArray(idbCities) && idbCities.length > 0) {
+            if (idbCities.length >= localCities.length && idbCities.length > cityPagesRef.current.length) {
               applyLoadedCities(idbCities);
             }
-          });
-        }
+          }
+        });
       } catch {}
     });
   }, []);
@@ -2250,12 +2251,22 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
               }
             }
 
+            const deletedSet = new Set(deletedDestSlugs.map((s) => String(s || '').trim().toLowerCase()));
             const restoredSlugs = new Set(Object.keys(clean));
             const remainingDeleted = deletedDestSlugs.filter((slug) => !restoredSlugs.has(slug));
             try {
               localStorage.setItem('hh_deleted_destination_slugs', JSON.stringify(remainingDeleted));
             } catch {}
-            setDestinations(clean);
+            setDestinations((prev) => {
+              const merged: Record<string, DestinationMeta> = { ...clean };
+              for (const [slug, dest] of Object.entries(prev)) {
+                const normSlug = String(slug || '').trim().toLowerCase();
+                if (normSlug && dest && !merged[normSlug] && !deletedSet.has(normSlug)) {
+                  merged[normSlug] = dest;
+                }
+              }
+              return merged;
+            });
           }
         }
         const t = localStorage.getItem(STORAGE_KEYS.TEMPLES_PLACES);

@@ -304,12 +304,13 @@ export function clearSharedRegistryCache() {
 
     for (const reg of SYNCED_REGISTRIES) {
       try {
-        // Keep deletion tombstones and never erase user bookings/inquiries!
+        // Keep deletion tombstones, destinations, city pages, and real user bookings safe from transient clears!
         if (
           reg.storageKey !== 'hh_deleted_blog_post_ids' &&
           reg.storageKey !== 'hh_deleted_blog_category_ids' &&
           reg.storageKey !== 'hh_deleted_city_page_ids' &&
           reg.storageKey !== 'hh_city_landing_pages_v1' &&
+          reg.storageKey !== 'hh_destinations_registry_v2' &&
           reg.storageKey !== 'hh_booking_inquiries_v2'
         ) {
           window.localStorage.removeItem(reg.storageKey);
@@ -418,23 +419,51 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       }
     } catch {}
 
-    // Preserve any locally created/updated city landing pages from localStorage or
-    // IndexedDB so a page reload or in-flight server sync never discards freshly
-    // generated city SEO pages (even when batches exceed localStorage 5MB quota).
-    let localCityPagesForMigration: string | null = null;
+    // Skip background auto-refresh if a chunked city upload is actively running
+    // so switching tabs mid-upload never fetches the older manifest and clobbers fresh pages.
+    if (inFlightCityPush) {
+      return false;
+    }
+
+    // Preserve locally created/edited destinations (and explicit deletion tombstones)
+    // before hydration so a destination like Thailand never vanishes if its PUT failed.
+    let localDestinationsForMigration: Record<string, any> = {};
+    let localDeletedDestinationSlugs = new Set<string>();
+    try {
+      const rawDelDests = window.localStorage.getItem('hh_deleted_destination_slugs');
+      if (rawDelDests) {
+        const parsedDel = JSON.parse(rawDelDests);
+        if (Array.isArray(parsedDel)) {
+          localDeletedDestinationSlugs = new Set(
+            parsedDel.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+          );
+        }
+      }
+      const rawDestsV2 = window.localStorage.getItem('hh_destinations_registry_v2');
+      const rawDestsV1 = window.localStorage.getItem('hh_destinations_registry_v1');
+      const mapV1 = rawDestsV1 ? cleanDestinationRegistry(rawDestsV1) : {};
+      const mapV2 = rawDestsV2 ? cleanDestinationRegistry(rawDestsV2) : {};
+      localDestinationsForMigration = { ...mapV1, ...mapV2 };
+    } catch {}
+
+    // Preserve ALL locally created/updated city landing pages from BOTH localStorage
+    // AND IndexedDB (which has no 5MB quota limit). Always read both sources so a
+    // smaller/stale localStorage cache can never mask a larger IndexedDB backup.
+    let localCitiesFromStorage: any[] = [];
+    let localCitiesFromIdb: any[] = [];
     try {
       const rawCityPages = window.localStorage.getItem('hh_city_landing_pages_v1');
       if (rawCityPages) {
         const parsedCityPages = JSON.parse(rawCityPages);
         if (Array.isArray(parsedCityPages) && parsedCityPages.length > 0) {
-          localCityPagesForMigration = JSON.stringify(parsedCityPages);
+          localCitiesFromStorage = parsedCityPages;
         }
       }
-      if (!localCityPagesForMigration) {
-        const idbCities = await loadCityPagesFromIdb();
-        if (Array.isArray(idbCities) && idbCities.length > 0) {
-          localCityPagesForMigration = JSON.stringify(idbCities);
-        }
+    } catch {}
+    try {
+      const idbCities = await loadCityPagesFromIdb();
+      if (Array.isArray(idbCities) && idbCities.length > 0) {
+        localCitiesFromIdb = idbCities;
       }
     } catch {}
 
@@ -458,8 +487,11 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       if (localGuideCategoriesForMigration) {
         try { window.localStorage.setItem('hh_guide_categories_v2', localGuideCategoriesForMigration); } catch {}
       }
-      if (localCityPagesForMigration) {
-        try { window.localStorage.setItem('hh_city_landing_pages_v1', localCityPagesForMigration); } catch {}
+      if (localCitiesFromIdb.length > 0 || localCitiesFromStorage.length > 0) {
+        const fallbackCities = localCitiesFromIdb.length >= localCitiesFromStorage.length
+          ? localCitiesFromIdb
+          : localCitiesFromStorage;
+        try { window.localStorage.setItem('hh_city_landing_pages_v1', JSON.stringify(fallbackCities)); } catch {}
       }
       if (pendingLocalPackages.length > 0) {
         try {
@@ -501,11 +533,20 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
           void syncRegistryToServer('hh_guide_categories_v2', localGuideCategoriesForMigration);
         } catch {}
       }
-      if (localCityPagesForMigration) {
+      if (Object.keys(localDestinationsForMigration).length > 0) {
         try {
-          window.localStorage.setItem('hh_city_landing_pages_v1', localCityPagesForMigration);
-          void syncRegistryToServer('hh_city_landing_pages_v1', localCityPagesForMigration);
+          const serializedDests = JSON.stringify(localDestinationsForMigration);
+          window.localStorage.setItem('hh_destinations_registry_v2', serializedDests);
+          void syncRegistryToServer('hh_destinations_registry_v2', serializedDests);
         } catch {}
+      }
+      if (localCitiesFromIdb.length > 0 || localCitiesFromStorage.length > 0) {
+        const fallbackCities = localCitiesFromIdb.length >= localCitiesFromStorage.length
+          ? localCitiesFromIdb
+          : localCitiesFromStorage;
+        const serializedCities = JSON.stringify(fallbackCities);
+        try { window.localStorage.setItem('hh_city_landing_pages_v1', serializedCities); } catch {}
+        void syncRegistryToServer('hh_city_landing_pages_v1', serializedCities);
       }
       if (pendingLocalPackages.length > 0) {
         try {
@@ -625,12 +666,45 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       mediaRegistryMigrated = true;
     }
 
-    const destinationItem = serverItemsByKey.get('hh_destinations_registry_v2');
-    if (destinationItem) {
-      try {
-        destinationItem.value = JSON.stringify(cleanDestinationRegistry(destinationItem.value));
-      } catch {}
-    }
+    // Merge server destinations with non-deleted local destinations so newly created
+    // destinations (e.g., Thailand) never disappear on refresh or tab switch if their
+    // earlier server PUT was interrupted or failed.
+    let destinationsNeedRetrySync = false;
+    try {
+      const destinationItem = serverItemsByKey.get('hh_destinations_registry_v2');
+      const serverDestMap = destinationItem ? cleanDestinationRegistry(destinationItem.value) : {};
+      const mergedDestMap: Record<string, any> = {};
+      for (const [slug, dest] of Object.entries(serverDestMap)) {
+        const cleanSlug = String(slug || '').trim().toLowerCase();
+        if (cleanSlug && dest && !localDeletedDestinationSlugs.has(cleanSlug)) {
+          mergedDestMap[cleanSlug] = dest;
+        }
+      }
+      for (const [slug, localDest] of Object.entries(localDestinationsForMigration)) {
+        const cleanSlug = String(slug || '').trim().toLowerCase();
+        if (!cleanSlug || !localDest || localDeletedDestinationSlugs.has(cleanSlug)) continue;
+        const existing = mergedDestMap[cleanSlug];
+        if (!existing) {
+          mergedDestMap[cleanSlug] = localDest;
+          destinationsNeedRetrySync = true;
+        } else {
+          const existingTs = new Date(existing?.updated_at || existing?.updatedAt || 0).getTime() || 0;
+          const localTs = new Date(localDest?.updated_at || localDest?.updatedAt || 0).getTime() || 0;
+          if (localTs > existingTs) {
+            mergedDestMap[cleanSlug] = localDest;
+            destinationsNeedRetrySync = true;
+          }
+        }
+      }
+      if (Object.keys(mergedDestMap).length > 0 || destinationItem) {
+        serverItemsByKey.set('hh_destinations_registry_v2', {
+          id: 'registry-destinations',
+          storageKey: 'hh_destinations_registry_v2',
+          value: JSON.stringify(mergedDestMap),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch {}
 
     // Permanently remove only the uncreated seeded blog records. Future CMS-created
     // posts/categories remain supported.
@@ -901,12 +975,14 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
     try {
       const serverCityItem = serverItemsByKey.get('hh_city_landing_pages_v1');
       let serverCities: any[] = [];
+      let serverCitiesFetchOk = true;
       if (serverCityItem?.value) {
         try {
           const parsedServerCity = JSON.parse(serverCityItem.value);
           if (Array.isArray(parsedServerCity)) {
             serverCities = parsedServerCity;
           } else if (parsedServerCity && typeof parsedServerCity === 'object' && parsedServerCity.__hhChunked === true) {
+            serverCitiesFetchOk = false;
             const fullRes = await fetch('/api/city-pages?_nocache=' + Date.now(), {
               credentials: 'include',
               cache: 'no-store',
@@ -916,54 +992,59 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
               const fullJson = await fullRes.json().catch(() => null);
               if (Array.isArray(fullJson?.data)) {
                 serverCities = fullJson.data;
+                serverCitiesFetchOk = true;
               }
             }
           }
-        } catch {}
-      }
-
-      const localCities: any[] = localCityPagesForMigration ? JSON.parse(localCityPagesForMigration) : [];
-      const bySlug = new Map<string, any>();
-
-      if (Array.isArray(serverCities)) {
-        for (const cp of serverCities) {
-          const slug = String(cp?.slug || '').trim().toLowerCase();
-          const id = String(cp?.id || '').trim().toLowerCase();
-          if (!slug || deletedCityPageKeys.has(slug) || (id && deletedCityPageKeys.has(id))) continue;
-          bySlug.set(slug, cp);
+        } catch {
+          serverCitiesFetchOk = false;
         }
       }
 
-      if (Array.isArray(localCities)) {
-        for (const cp of localCities) {
+      // If the server manifest is chunked and fetching /api/city-pages failed,
+      // DO NOT overwrite localStorage or IndexedDB with an empty/partial array!
+      if (!serverCitiesFetchOk) {
+        console.warn('[ContentSync] Failed to fetch chunked city pages from server; keeping local/IndexedDB backup intact.');
+        serverItemsByKey.delete('hh_city_landing_pages_v1');
+      } else {
+        const bySlug = new Map<string, any>();
+
+        const mergeCityEntry = (cp: any, markDirtyIfNewer: boolean) => {
           const slug = String(cp?.slug || '').trim().toLowerCase();
           const id = String(cp?.id || '').trim().toLowerCase();
-          if (!slug || deletedCityPageKeys.has(slug) || (id && deletedCityPageKeys.has(id))) continue;
+          if (!slug || deletedCityPageKeys.has(slug) || (id && deletedCityPageKeys.has(id))) return;
           const existing = bySlug.get(slug);
           if (!existing) {
             bySlug.set(slug, cp);
-            cityPagesNeedRetrySync = true;
+            if (markDirtyIfNewer) cityPagesNeedRetrySync = true;
           } else {
             const existingTs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
-            const localTs = cp?.updatedAt ? new Date(cp.updatedAt).getTime() : 0;
-            if (localTs > existingTs) {
+            const nextTs = cp?.updatedAt ? new Date(cp.updatedAt).getTime() : 0;
+            if (nextTs > existingTs) {
               bySlug.set(slug, cp);
-              cityPagesNeedRetrySync = true;
+              if (markDirtyIfNewer) cityPagesNeedRetrySync = true;
             }
           }
-        }
-      }
+        };
 
-      if (bySlug.size > 0 || serverCityItem) {
-        const mergedArray = Array.from(bySlug.values());
-        // Always persist full merged list to IndexedDB (unlimited quota)
-        void saveCityPagesToIdb(mergedArray as CityLandingPage[]);
-        serverItemsByKey.set('hh_city_landing_pages_v1', {
-          id: 'registry-city-pages-v1',
-          storageKey: 'hh_city_landing_pages_v1',
-          value: JSON.stringify(mergedArray),
-          updatedAt: new Date().toISOString(),
-        });
+        // 1. Authoritative server pages
+        for (const cp of serverCities) mergeCityEntry(cp, false);
+        // 2. IndexedDB backup (full list, no 5MB quota limit)
+        for (const cp of localCitiesFromIdb) mergeCityEntry(cp, true);
+        // 3. localStorage cache (may contain newest edits)
+        for (const cp of localCitiesFromStorage) mergeCityEntry(cp, true);
+
+        if (bySlug.size > 0 || serverCityItem) {
+          const mergedArray = Array.from(bySlug.values());
+          // Always persist full merged list to IndexedDB (unlimited quota)
+          void saveCityPagesToIdb(mergedArray as CityLandingPage[]);
+          serverItemsByKey.set('hh_city_landing_pages_v1', {
+            id: 'registry-city-pages-v1',
+            storageKey: 'hh_city_landing_pages_v1',
+            value: JSON.stringify(mergedArray),
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     } catch {}
 
@@ -1039,6 +1120,13 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       );
     }
 
+    if (destinationsNeedRetrySync && serverItemsByKey.has('hh_destinations_registry_v2')) {
+      void syncRegistryToServer(
+        'hh_destinations_registry_v2',
+        serverItemsByKey.get('hh_destinations_registry_v2')!.value
+      );
+    }
+
     if (cityPagesNeedRetrySync && serverItemsByKey.has('hh_city_landing_pages_v1')) {
       void syncRegistryToServer(
         'hh_city_landing_pages_v1',
@@ -1093,7 +1181,8 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
 }
 
 const CITY_PAGES_CHUNK_PREFIX = 'registry-city-pages-chunk-';
-const CITY_PAGES_CHUNK_MAX_BYTES = 180_000; // safely below Cloudflare D1 row/param limits
+const CITY_PAGES_CHUNK_MAX_BYTES = 420_000; // safely below Cloudflare D1 1MB row limit, ~2.3x fewer uploads
+const CITY_PAGES_PARALLEL_BATCH = 4;
 
 function buildSyncHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
@@ -1199,7 +1288,33 @@ export async function syncCityPagesToServer(
       return { ok: res.ok, chunks: res.ok ? 1 : 0, error: res.error };
     }
 
-    // Large list: split cleanly into <= 180 KB JSON chunks
+    const emitCitySyncStatus = (detail: {
+      state: 'uploading' | 'done' | 'error';
+      uploaded?: number;
+      total?: number;
+      error?: string;
+    }) => {
+      try {
+        window.dispatchEvent(new CustomEvent('holidayshunt_city_sync_status', { detail }));
+      } catch {}
+    };
+
+    const upsertChunkWithRetry = async (
+      chunkId: string,
+      chunkPayload: Record<string, unknown>
+    ): Promise<{ ok: boolean; status: number; error?: string }> => {
+      let lastRes: { ok: boolean; status: number; error?: string } = { ok: false, status: 0 };
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        lastRes = await upsertContentRecord(chunkId, chunkPayload, headers);
+        if (lastRes.ok || lastRes.status === 401 || lastRes.status === 403) return lastRes;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 350 * attempt));
+        }
+      }
+      return lastRes;
+    };
+
+    // Large list: split cleanly into <= 420 KB JSON chunks
     const chunks: CityLandingPage[][] = [];
     let currentChunk: CityLandingPage[] = [];
     let currentBytes = 2; // "[]"
@@ -1215,32 +1330,47 @@ export async function syncCityPagesToServer(
     }
     if (currentChunk.length > 0) chunks.push(currentChunk);
 
-    // Upload all chunks first so the manifest never points to missing chunks
-    for (let i = 0; i < chunks.length; i++) {
-      const chunkId = `${CITY_PAGES_CHUNK_PREFIX}${i}`;
-      const chunkPayload = {
-        id: chunkId,
-        content_type: 'city_pages_chunk',
-        title: `City SEO Pages Chunk ${i + 1}/${chunks.length}`,
-        slug: chunkId,
-        status: 'published',
-        structured_content: {
-          storageKey: chunkId,
-          value: JSON.stringify(chunks[i]),
-          updatedAt: nowIso,
-        },
-      };
-      const res = await upsertContentRecord(chunkId, chunkPayload, headers);
-      if (!res.ok) {
+    // Upload all chunks in parallel batches with automatic retries so 7,000+ pages
+    // finish quickly without timing out or leaving a partial manifest on mobile.
+    let uploadedCount = 0;
+    emitCitySyncStatus({ state: 'uploading', uploaded: 0, total: chunks.length });
+    for (let start = 0; start < chunks.length; start += CITY_PAGES_PARALLEL_BATCH) {
+      const batch = chunks.slice(start, start + CITY_PAGES_PARALLEL_BATCH);
+      const results = await Promise.all(
+        batch.map((chunkData, offset) => {
+          const i = start + offset;
+          const chunkId = `${CITY_PAGES_CHUNK_PREFIX}${i}`;
+          const chunkPayload = {
+            id: chunkId,
+            content_type: 'city_pages_chunk',
+            title: `City SEO Pages Chunk ${i + 1}/${chunks.length}`,
+            slug: chunkId,
+            status: 'published',
+            structured_content: {
+              storageKey: chunkId,
+              value: JSON.stringify(chunkData),
+              updatedAt: nowIso,
+            },
+          };
+          return upsertChunkWithRetry(chunkId, chunkPayload).then((res) => ({ i, res }));
+        })
+      );
+
+      const failed = results.find((r) => !r.res.ok);
+      if (failed) {
+        const errMsg = `Chunk ${failed.i + 1}/${chunks.length} failed: ${failed.res.error || `HTTP ${failed.res.status}`}`;
+        emitCitySyncStatus({ state: 'error', uploaded: uploadedCount, total: chunks.length, error: errMsg });
         return {
           ok: false,
-          chunks: i,
-          error: `Chunk ${i + 1}/${chunks.length} failed: ${res.error || `HTTP ${res.status}`}`,
+          chunks: uploadedCount,
+          error: errMsg,
         };
       }
+      uploadedCount += results.length;
+      emitCitySyncStatus({ state: 'uploading', uploaded: uploadedCount, total: chunks.length });
     }
 
-    // Update manifest pointer in registry-city-pages-v1
+    // Update manifest pointer in registry-city-pages-v1 ONLY after ALL chunks succeeded
     const manifest = {
       __hhChunked: true,
       version: 2,
@@ -1261,18 +1391,21 @@ export async function syncCityPagesToServer(
         updatedAt: nowIso,
       },
     };
-    const manifestRes = await upsertContentRecord('registry-city-pages-v1', manifestPayload, headers);
+    const manifestRes = await upsertChunkWithRetry('registry-city-pages-v1', manifestPayload);
     if (!manifestRes.ok) {
+      const errMsg = `Manifest update failed: ${manifestRes.error || `HTTP ${manifestRes.status}`}`;
+      emitCitySyncStatus({ state: 'error', uploaded: chunks.length, total: chunks.length, error: errMsg });
       return {
         ok: false,
         chunks: chunks.length,
-        error: `Manifest update failed: ${manifestRes.error || `HTTP ${manifestRes.status}`}`,
+        error: errMsg,
       };
     }
 
     const now = Date.now();
     lastSyncedTimestamps.set('hh_city_landing_pages_v1', now);
     try { window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(now)); } catch {}
+    emitCitySyncStatus({ state: 'done', uploaded: chunks.length, total: chunks.length });
     return { ok: true, chunks: chunks.length };
   };
 
@@ -1549,33 +1682,101 @@ export async function saveDestinationToServer(destination: DestinationMeta): Pro
       syncHeaders['X-CMS-Token'] = token;
     }
 
-    const res = await fetch(`/api/destinations/${encodeURIComponent(destination.slug)}`, {
+    // Always stamp updated_at so merge logic keeps the newest local edit
+    const stampedDestination: DestinationMeta & { updated_at: string } = {
+      ...destination,
+      updated_at: new Date().toISOString(),
+    };
+
+    // Update local registry caches immediately so refreshes never lose the draft
+    const updateLocalMap = (storageKey: string): Record<string, any> => {
+      let map: Record<string, any> = {};
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw) {
+          try { map = JSON.parse(raw); } catch {}
+        }
+        map[stampedDestination.slug] = stampedDestination;
+        window.localStorage.setItem(storageKey, JSON.stringify(map));
+      } catch {}
+      return map;
+    };
+
+    const mergedMapV2 = updateLocalMap('hh_destinations_registry_v2');
+    updateLocalMap('hh_destinations_registry_v1');
+
+    let res = await fetch(`/api/destinations/${encodeURIComponent(stampedDestination.slug)}`, {
       method: 'PUT',
       credentials: 'include',
       cache: 'no-store',
       headers: syncHeaders,
-      body: JSON.stringify(destination),
-    });
+      body: JSON.stringify(stampedDestination),
+    }).catch(() => null);
 
-    // Update local registry caches
-    const updateLocalMap = (storageKey: string) => {
+    // Retry via POST if PUT returned 404/5xx/network error
+    if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
+      res = await fetch('/api/destinations', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: syncHeaders,
+        body: JSON.stringify(stampedDestination),
+      }).catch(() => null);
+    }
+
+    if (res && res.ok) {
       try {
-        const raw = window.localStorage.getItem(storageKey);
-        let map: Record<string, any> = {};
-        if (raw) {
-          try { map = JSON.parse(raw); } catch {}
-        }
-        map[destination.slug] = destination;
-        window.localStorage.setItem(storageKey, JSON.stringify(map));
+        window.dispatchEvent(
+          new CustomEvent('holidayshunt_sync_ok', {
+            detail: { area: 'destinations', name: stampedDestination.name },
+          })
+        );
       } catch {}
-    };
+      return true;
+    }
 
-    updateLocalMap('hh_destinations_registry_v2');
-    updateLocalMap('hh_destinations_registry_v1');
+    // Final fallback: push full merged registry to /api/contents/registry-destinations
+    const fallbackOk = await syncRegistryToServer(
+      'hh_destinations_registry_v2',
+      JSON.stringify(mergedMapV2)
+    );
+    if (fallbackOk) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('holidayshunt_sync_ok', {
+            detail: { area: 'destinations', name: stampedDestination.name },
+          })
+        );
+      } catch {}
+      return true;
+    }
 
-    return res.ok;
+    const reason =
+      res?.status === 401 || res?.status === 403
+        ? 'Admin login expired. Please log out and log back in before refreshing.'
+        : `Server save failed (${res?.status ? `HTTP ${res.status}` : 'network error'}). Please keep this tab open and retry.`;
+    try {
+      window.dispatchEvent(
+        new CustomEvent('holidayshunt_sync_error', {
+          detail: { area: 'destinations', name: stampedDestination.name, message: reason },
+        })
+      );
+    } catch {}
+    console.warn('[ContentSync] saveDestinationToServer failed:', reason);
+    return false;
   } catch (e) {
     console.warn('[ContentSync] saveDestinationToServer failed:', e);
+    try {
+      window.dispatchEvent(
+        new CustomEvent('holidayshunt_sync_error', {
+          detail: {
+            area: 'destinations',
+            name: destination.name,
+            message: 'Could not reach server to save destination. Please retry while online.',
+          },
+        })
+      );
+    } catch {}
     return false;
   }
 }
@@ -1673,6 +1874,9 @@ export function installContentSyncBridge() {
 
     if (isHydrating || !isInitialized) return;
     if (!SHARED_STORAGE_KEYS.has(key)) return;
+    // City pages are pushed directly by commitCityPagesState() via chunked uploader.
+    // Skipping the debounced mirror avoids double-uploading 7,000+ pages on mobile.
+    if (key === 'hh_city_landing_pages_v1') return;
 
     // Debounce write to avoid multiple rapid requests during local edits
     const existingTimer = debounceTimers.get(key);
@@ -1696,9 +1900,10 @@ export function installContentSyncBridge() {
   };
 
   // When switching tabs or focusing the window, check for newer content from other browsers
+  // (never interrupt an in-flight chunked city SEO upload).
   let lastFocusCheck = Date.now();
   window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > 25000) {
+    if (document.visibilityState === 'visible' && !inFlightCityPush && Date.now() - lastFocusCheck > 25000) {
       lastFocusCheck = Date.now();
       void loadAuthoritativeServerContent();
     }

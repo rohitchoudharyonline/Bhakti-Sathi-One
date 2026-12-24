@@ -219,7 +219,7 @@ export default {
             return [];
           }
           const prefix = String(manifestOrArray.chunkPrefix || 'registry-city-pages-chunk-');
-          const chunkCount = Math.max(0, Math.min(200, Number(manifestOrArray.chunkCount || 0)));
+          const chunkCount = Math.max(0, Math.min(500, Number(manifestOrArray.chunkCount || 0)));
           if (chunkCount === 0) return [];
           const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
           const merged: any[] = [];
@@ -753,6 +753,7 @@ export default {
               } catch {}
             }
 
+            let savedSlug = targetSlug;
             if (request.method === 'DELETE') {
               if (targetSlug.toLowerCase() === 'jammu-kashmir') {
                 return json({ error: 'The Jammu & Kashmir destination is permanently protected.' }, 409, privateHeaders(env, request));
@@ -762,6 +763,7 @@ export default {
               const b = await request.json().catch(() => ({}));
               const slug = text(b.slug || targetSlug, 200).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
               if (!slug) return json({ error: 'Valid slug required.' }, 400, privateHeaders(env, request));
+              savedSlug = slug;
               map[slug] = { ...map[slug], ...b, slug, id: slug, updated_at: new Date().toISOString() };
             }
 
@@ -787,7 +789,7 @@ export default {
               now
             ).run();
 
-            return json({ success: true, data: request.method === 'DELETE' ? null : map[targetSlug || Object.keys(map)[0]] }, 200, privateHeaders(env, request));
+            return json({ success: true, data: request.method === 'DELETE' ? null : (map[savedSlug] || map[Object.keys(map)[0]]) }, 200, privateHeaders(env, request));
           }
         }
 
@@ -1648,7 +1650,7 @@ ${command}`;
         cityPages = rawCityRegistry;
       } else if (rawCityRegistry && typeof rawCityRegistry === 'object' && rawCityRegistry.__hhChunked === true) {
         const prefix = String(rawCityRegistry.chunkPrefix || 'registry-city-pages-chunk-');
-        const chunkCount = Math.max(0, Math.min(200, Number(rawCityRegistry.chunkCount || 0)));
+        const chunkCount = Math.max(0, Math.min(500, Number(rawCityRegistry.chunkCount || 0)));
         const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
         for (let start = 0; start < chunkIds.length; start += 40) {
           const slice = chunkIds.slice(start, start + 40);

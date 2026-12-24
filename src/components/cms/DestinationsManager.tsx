@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTours } from '../../context/TourContext';
 import { DestinationMeta, DestinationGuide, generateDestinationSeoIntroduction } from '../../data/destinationsData';
 import { generateTouristDestinationSchema } from '../../utils/seoEngine';
@@ -25,6 +25,9 @@ import {
   HelpCircle,
   ExternalLink,
   Activity,
+  AlertTriangle,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 
 export const DestinationsManager: React.FC = () => {
@@ -47,6 +50,32 @@ export const DestinationsManager: React.FC = () => {
   const [showMediaModal, setShowMediaModal] = useState(false);
   const [editorSubTab, setEditorSubTab] = useState<'basic' | 'seo' | 'schema'>('basic');
   const [diagnosticTarget, setDiagnosticTarget] = useState<{ url: string; title: string } | null>(null);
+  const [syncNotice, setSyncNotice] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
+
+  useEffect(() => {
+    const onOk = (e: Event) => {
+      const detail = (e as CustomEvent<{ area?: string; name?: string }>).detail;
+      if (detail?.area !== 'destinations') return;
+      setSyncNotice({
+        kind: 'ok',
+        message: `Saved "${detail.name || 'Destination'}" to the live website.`,
+      });
+    };
+    const onErr = (e: Event) => {
+      const detail = (e as CustomEvent<{ area?: string; name?: string; message?: string }>).detail;
+      if (detail?.area !== 'destinations') return;
+      setSyncNotice({
+        kind: 'error',
+        message: detail.message || 'Could not save destination to the server. Please retry before refreshing.',
+      });
+    };
+    window.addEventListener('holidayshunt_sync_ok', onOk);
+    window.addEventListener('holidayshunt_sync_error', onErr);
+    return () => {
+      window.removeEventListener('holidayshunt_sync_ok', onOk);
+      window.removeEventListener('holidayshunt_sync_error', onErr);
+    };
+  }, []);
 
   // Form State
   const [formData, setFormData] = useState<DestinationMeta>({
@@ -272,6 +301,32 @@ export const DestinationsManager: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {syncNotice && (
+        <div
+          className={`px-4 py-3 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 ${
+            syncNotice.kind === 'error'
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {syncNotice.kind === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{syncNotice.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncNotice(null)}
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* VIEW 1: DESTINATIONS LIST */}
       {activeTab === 'list' && (
