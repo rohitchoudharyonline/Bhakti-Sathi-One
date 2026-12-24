@@ -51,6 +51,18 @@ export default defineConfig(() => ({
         // Keep the PWA install light: images are cached on demand instead of during every update.
         globPatterns: ['**/*.{js,css,html,ico,svg,woff,woff2}'],
         maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/sitemap\.xml(\/|$|\?)/i,
+          /^\/llms\.txt(\/|$|\?)/i,
+          /^\/llms-full\.txt(\/|$|\?)/i,
+          /^\/robots\.txt(\/|$|\?)/i,
+          /\.xml(\/|$|\?)/i,
+          /\.txt(\/|$|\?)/i,
+        ],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/(?:holidayshunt\.com|media\.holidayshunt\.com)\/.*\.(?:png|jpe?g|webp|avif|gif|svg)$/i,

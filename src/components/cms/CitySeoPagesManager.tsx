@@ -79,6 +79,7 @@ export const CitySeoPagesManager: React.FC = () => {
   const {
     cityPages,
     destinations,
+    addDestination,
     packages,
     mediaAssets,
     agencySettings,
@@ -98,6 +99,90 @@ export const CitySeoPagesManager: React.FC = () => {
     () => Object.values(destinations || {}) as DestinationMeta[],
     [destinations]
   );
+
+  // Surface destination names used in Tour Packages that haven't been created in Destinations Manager yet (e.g. Thailand)
+  const missingTourDestinations = useMemo(() => {
+    const existingKeys = new Set<string>();
+    destinationList.forEach((d) => {
+      existingKeys.add(d.slug.toLowerCase());
+      existingKeys.add(d.name.toLowerCase());
+      existingKeys.add(slugifyCitySegment(d.name));
+    });
+
+    const internationalHints = new Set([
+      'thailand', 'dubai', 'uae', 'bali', 'indonesia', 'singapore', 'malaysia',
+      'maldives', 'vietnam', 'sri lanka', 'nepal', 'bhutan', 'europe', 'switzerland',
+      'paris', 'france', 'italy', 'turkey', 'azerbaijan', 'georgia', 'kazakhstan',
+      'uzbekistan', 'japan', 'korea', 'australia', 'egypt', 'mauritius', 'oman', 'baku',
+    ]);
+
+    const found = new Map<string, { name: string; slug: string; count: number; coverImage: string; isInternational: boolean }>();
+    for (const pkg of packages) {
+      const rawDest = String(pkg.destination || '').split(',')[0].trim();
+      if (!rawDest || rawDest.length < 2) continue;
+      const slug = slugifyCitySegment(rawDest);
+      const lower = rawDest.toLowerCase();
+      if (!slug || existingKeys.has(slug) || existingKeys.has(lower)) continue;
+      if (slug === 'kashmir' && existingKeys.has('jammu-kashmir')) continue;
+      if (slug === 'himachal-pradesh' && existingKeys.has('himachal')) continue;
+      const existing = found.get(slug);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.coverImage && pkg.coverImage) existing.coverImage = pkg.coverImage;
+      } else {
+        found.set(slug, {
+          name: rawDest,
+          slug,
+          count: 1,
+          coverImage: pkg.coverImage || '',
+          isInternational: internationalHints.has(lower) || internationalHints.has(slug),
+        });
+      }
+    }
+    return Array.from(found.values()).sort((a, b) => b.count - a.count);
+  }, [packages, destinationList]);
+
+  const handleQuickAddTourDestination = (item: {
+    name: string;
+    slug: string;
+    coverImage: string;
+    isInternational: boolean;
+  }) => {
+    const newSlug = addDestination({
+      slug: item.slug,
+      name: item.name,
+      displayName: item.name,
+      state: item.isInternational ? item.name : 'India',
+      destinationType: 'regular',
+      isInternational: item.isInternational,
+      tagline: `Customized ${item.name} holiday packages with verified stays & private transfers`,
+      heroImage: item.coverImage || '',
+      guideTitle: `${item.name} Travel Guide`,
+      weatherInfo: 'Pleasant seasonal climate',
+      bestSeason: 'Year-round',
+      startingPrice: 14999,
+      popularCities: [],
+      categoryFilters: [
+        { id: 'all', label: 'All Packages', iconName: 'Compass' },
+        { id: 'family', label: 'Family', iconName: 'Hotel' },
+        { id: 'honeymoon', label: 'Honeymoon', iconName: 'Heart' },
+      ],
+      guide: {
+        overview: `Explore curated ${item.name} tour packages by Holidays Hunt with verified hotels, private transfers, and 24/7 support.`,
+        bestTimeToVisit: 'Year-round customizable departures',
+        idealDuration: '4 to 7 Days',
+        nearestAirport: `${item.name} International Airport`,
+        nearestRailway: 'Local Transfer Hub',
+        topAttractions: [],
+        thingsToDo: ['Sightseeing', 'Local culture', 'Leisure'],
+        localCuisine: [],
+        travelTips: ['Carry valid ID / passport if international', 'Book early for peak season'],
+        faqs: [],
+      },
+    });
+    setSelectedDestSlugs((prev) => Array.from(new Set([...prev, newSlug])));
+    showToast(`Added "${item.name}" destination and selected it for City SEO generation.`);
+  };
 
   // Bulk Generator State
   const [generatorMode, setGeneratorMode] = useState<GeneratorMode>('destination-city');
@@ -1510,9 +1595,20 @@ export const CitySeoPagesManager: React.FC = () => {
                             className="w-4 h-4 accent-[#9b0000] cursor-pointer"
                           />
                           <div className="min-w-0 flex-1">
-                            <span className="text-xs font-black text-stone-900 block truncate">
-                              {dest.name}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-black text-stone-900 truncate">
+                                {dest.name}
+                              </span>
+                              <span
+                                className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                                  dest.isInternational
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-stone-200 text-stone-700'
+                                }`}
+                              >
+                                {dest.isInternational ? 'Intl' : 'Domestic'}
+                              </span>
+                            </div>
                             <span className="text-[10px] text-stone-500 font-mono">
                               Registry: {dest.slug}
                             </span>
@@ -1562,6 +1658,44 @@ export const CitySeoPagesManager: React.FC = () => {
                     );
                   })}
                 </div>
+
+                {missingTourDestinations.length > 0 && (
+                  <div className="pt-3 border-t border-stone-100 space-y-2">
+                    <div className="text-[11px] font-bold text-amber-900">
+                      Found in your Tour Packages (not yet in Destinations list):
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {missingTourDestinations.map((item) => (
+                        <div
+                          key={item.slug}
+                          className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-stone-900 flex items-center gap-1.5">
+                              <span className="truncate">{item.name}</span>
+                              {item.isInternational && (
+                                <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 shrink-0">
+                                  Intl
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-amber-900/80 block">
+                              {item.count} {item.count === 1 ? 'tour package' : 'tour packages'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAddTourDestination(item)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-[10px] font-black cursor-pointer shrink-0 inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add &amp; Select</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

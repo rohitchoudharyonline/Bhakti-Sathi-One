@@ -2077,12 +2077,15 @@ const buildLlmsMarkdown = (baseUrl = 'https://holidayshunt.com', full = false): 
   if (cityPages.length > 0) {
     lines.push(`## City Departure Pages (${cityPages.length})`, '');
     const listCities = full ? cityPages : cityPages.slice(0, 50);
-    for (const cp of listCities) {
+    for (let i = 0; i < listCities.length; i++) {
+      const cp = listCities[i];
       const slug = String(cp.slug).trim().replace(/^\/+|\/+$/g, '');
-      const cleanDesc = stripGenericRates(cp?.seo?.metaDescription);
+      const includeDetails = full && i < 250;
+      const cleanDesc = includeDetails ? stripGenericRates(cp?.seo?.metaDescription) : '';
       const desc = cleanDesc ? ` — ${cleanDesc}` : '';
-      lines.push(`- [${stripGenericRates(cp?.title) || slug}](${baseUrl}/${encodeURIComponent(slug)})${full ? desc : ''}`);
-      if (full && Array.isArray(cp?.faqs) && cp.faqs.length > 0) {
+      const title = cp?.title ? (includeDetails ? stripGenericRates(cp.title) : String(cp.title).trim()) : slug;
+      lines.push(`- [${title}](${baseUrl}/${encodeURIComponent(slug)})${desc}`);
+      if (includeDetails && Array.isArray(cp?.faqs) && cp.faqs.length > 0) {
         const cleanFaqs = cp.faqs.filter((faq: any) => faq?.question && faq?.answer && !isRateQuestion(faq.question)).slice(0, 2);
         for (const faq of cleanFaqs) {
           lines.push(`  - Q: ${stripGenericRates(faq.question)} A: ${stripGenericRates(faq.answer)}`);
