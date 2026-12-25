@@ -21,8 +21,42 @@ function normalizeDestinationRegistry(value: unknown): Record<string, any> {
   return {};
 }
 
+const DEFAULT_THAILAND_DESTINATION = {
+  id: 'thailand',
+  slug: 'thailand',
+  name: 'Thailand',
+  displayName: 'Thailand',
+  state: 'Thailand',
+  destinationType: 'regular',
+  isInternational: true,
+  tagline: 'Bangkok Temples, Pattaya Coral Island & Phuket Tropical Beaches',
+  heroImage: 'https://images.unsplash.com/photo-1506665531395-7d347d0d127c?auto=format&fit=crop&w=1600&q=85',
+  guideTitle: 'Thailand Luxury Holiday & Island Hopping Guide',
+  weatherInfo: '26°C - 33°C (Tropical Beach & Island Weather)',
+  bestSeason: 'November to April (Pleasant dry season & beach weather)',
+  startingPrice: 24999,
+  popularCities: ['Bangkok (Sukhumvit & Silom)', 'Pattaya & Coral Island', 'Phuket (Patong Beach & Kata)', 'Krabi (Ao Nang & Railay)', 'Phi Phi Islands'],
+  guide: {
+    overview: 'Thailand is Southeast Asia’s most beloved holiday destination, blending centuries-old Buddhist temples, bustling floating markets, world-class nightlife, and breathtaking island beaches.',
+    bestTimeToVisit: 'November to April brings bright sunny days, calm turquoise seas, and pleasant evening breezes.',
+    idealDuration: '5 to 8 Days',
+    nearestAirport: 'Suvarnabhumi Airport Bangkok (BKK) & Don Mueang (DMK)',
+    nearestRailway: 'Bangkok Krung Thep Aphiwat Central Terminal with BTS Skytrain & MRT Metro network',
+    topAttractions: [
+      { name: 'Bangkok Grand Palace & Wat Phra Kaew', description: 'The historic royal residence with breathtaking Thai architecture and the sacred Emerald Buddha.' },
+      { name: 'Coral Island (Koh Larn) Pattaya', description: 'Crystal-clear waters, parasailing, sea walking, snorkeling, and white sandy beaches reached via speedboat.' },
+      { name: 'Phi Phi Islands & Maya Bay', description: 'World-famous emerald lagoons and towering limestone karst cliffs.' },
+      { name: 'Wat Arun (Temple of Dawn)', description: 'Iconic riverside Buddhist landmark adorned with colorful porcelain mosaics overlooking the Chao Phraya River.' },
+    ],
+  },
+};
+
 function getDestinationMap(value: unknown): Record<string, any> {
-  return normalizeDestinationRegistry(value);
+  const map = normalizeDestinationRegistry(value);
+  if (!map['thailand']) {
+    map['thailand'] = DEFAULT_THAILAND_DESTINATION;
+  }
+  return map;
 }
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
@@ -154,7 +188,13 @@ export default {
       return tok ? (await verifyToken(tok, cmsSecret)) === 'pin' : false;
     };
 
-    const requireCms = async () => { const e = await cmsToken(); return e && cmsEmails.has(e.toLowerCase()) ? e.toLowerCase() : null; };
+    const requireCms = async () => {
+      const e = await cmsToken();
+      if (e && cmsEmails.has(e.toLowerCase())) return e.toLowerCase();
+      const pinOk = await pinTokenCheck();
+      if (pinOk) return 'pin-admin';
+      return null;
+    };
     const requireUser = async () => verifyToken(cookies(request).bs_user_session, cmsSecret);
 
     const defaultIndexNowKey = 'hh8f4a2c9e7b1d6f3a0e5c8b2d4f7a91';

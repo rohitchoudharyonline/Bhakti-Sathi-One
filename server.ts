@@ -472,7 +472,7 @@ async function requireCmsSession(req: Request, res: Response, next: NextFunction
   try {
     if (!isProduction) return next();
     const email = await establishCmsIdentity(req, res);
-    if (!email) return res.status(401).json({ error: 'CMS authorization required.' });
+    if (!email && !readPinSession(req)) return res.status(401).json({ error: 'CMS authorization required.' });
     return next();
   } catch (error) {
     console.error('CMS authorization error:', error);

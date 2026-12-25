@@ -541,7 +541,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!saved) return { ...DESTINATIONS_REGISTRY };
       const parsed = JSON.parse(saved);
       if (!parsed || typeof parsed !== 'object') return { ...DESTINATIONS_REGISTRY };
-      const map: Record<string, DestinationMeta> = {};
+      const map: Record<string, DestinationMeta> = { ...DESTINATIONS_REGISTRY };
       const entries = Array.isArray(parsed)
         ? parsed.map((item: any) => [String(item?.slug || item?.id || ''), item] as const)
         : Object.entries(parsed);
@@ -551,11 +551,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           map[String(sanitized.slug || slug).toLowerCase()] = sanitized;
         }
       }
-      // If user has created destinations in CMS, ONLY use those! No dummy injection.
-      if (Object.keys(map).length > 0) {
-        return map;
-      }
-      return { ...DESTINATIONS_REGISTRY };
+      return map;
     } catch {
       return { ...DESTINATIONS_REGISTRY };
     }
@@ -2049,7 +2045,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (Object.keys(cleanServerDests).length > 0) {
           setDestinations((prev) => {
-            const next = { ...prev, ...cleanServerDests };
+            const next = { ...DESTINATIONS_REGISTRY, ...prev, ...cleanServerDests };
             try {
               localStorage.setItem(STORAGE_KEYS.DESTINATIONS, JSON.stringify(next));
               const deleted = getDeletedItems('hh_deleted_destination_slugs');
@@ -2258,7 +2254,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
               localStorage.setItem('hh_deleted_destination_slugs', JSON.stringify(remainingDeleted));
             } catch {}
             setDestinations((prev) => {
-              const merged: Record<string, DestinationMeta> = { ...clean };
+              const merged: Record<string, DestinationMeta> = { ...DESTINATIONS_REGISTRY, ...clean };
               for (const [slug, dest] of Object.entries(prev)) {
                 const normSlug = String(slug || '').trim().toLowerCase();
                 if (normSlug && dest && !merged[normSlug] && !deletedSet.has(normSlug)) {

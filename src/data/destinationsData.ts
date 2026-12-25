@@ -327,11 +327,107 @@ export const DESTINATIONS_REGISTRY: Record<string, DestinationMeta> = {
       ],
     },
   },
+  'thailand': {
+    id: 'thailand',
+    slug: 'thailand',
+    name: 'Thailand',
+    displayName: 'Thailand',
+    state: 'Thailand',
+    destinationType: 'regular',
+    isInternational: true,
+    tagline: 'Bangkok Temples, Pattaya Coral Island & Phuket Tropical Beaches',
+    heroImage: 'https://images.unsplash.com/photo-1506665531395-7d347d0d127c?auto=format&fit=crop&w=1600&q=85',
+    guideTitle: 'Thailand Luxury Holiday & Island Hopping Guide',
+    seoMetaTitle: 'Thailand Tour Packages | Holidays Hunt',
+    seoMetaDescription: 'Discover handcrafted Thailand tour packages covering Bangkok, Pattaya, Phuket, Krabi and Coral Island with verified stays, private cab transfers and 24x7 support.',
+    seoKeywords: 'thailand tour packages, bangkok tour packages, pattaya holiday packages, phuket honeymoon packages, thailand packages from india',
+    tourPackagesDescription: 'Experience the tropical beauty, golden temples, and vibrant nightlife of Southeast Asia with Holidays Hunt Thailand tour packages. Discover iconic landmarks and luxury shopping in Bangkok, ride speedboats to the turquoise waters of Coral Island in Pattaya, and relax on the white sands of Phuket and Krabi. Every package includes verified international hotel stays, sanitized private transfers, curated sightseeing, and 24x7 travel assistance.',
+    weatherInfo: '26°C - 33°C (Tropical Beach & Island Weather)',
+    bestSeason: 'November to April (Pleasant dry season & beach weather)',
+    startingPrice: 24999,
+    keyHighlights: [
+      'Bangkok Grand Palace & Wat Arun',
+      'Pattaya Coral Island Speedboat',
+      'Phuket Phi Phi Islands Tour',
+      'Chao Phraya Luxury Dinner Cruise',
+    ],
+    popularCities: [
+      'Bangkok (Sukhumvit & Silom)',
+      'Pattaya & Coral Island',
+      'Phuket (Patong Beach & Kata)',
+      'Krabi (Ao Nang & Railay)',
+      'Phi Phi Islands',
+    ],
+    categoryFilters: [
+      { id: 'all', label: 'All Packages', iconName: 'Compass' },
+      { id: 'beach', label: 'Beaches & Islands', iconName: 'Sun' },
+      { id: 'honeymoon', label: 'Honeymoon Specials', iconName: 'Heart' },
+      { id: 'family', label: 'Family Vacation', iconName: 'Hotel' },
+      { id: 'adventure', label: 'Island Adventures', iconName: 'Sparkles' },
+    ],
+    guide: {
+      overview:
+        'Thailand is Southeast Asia’s most beloved holiday destination, blending centuries-old Buddhist temples, bustling floating markets, world-class nightlife, and breathtaking island beaches. From the lively streets and rooftop dining of Bangkok to the watersports of Pattaya and the tropical limestone cliffs of Phuket and Krabi, Thailand offers the ideal international getaway for couples, families, and groups.',
+      bestTimeToVisit:
+        'November to April brings bright sunny days, calm turquoise seas, and pleasant evening breezes. May to October is warm with occasional tropical afternoon showers and lush green landscapes.',
+      idealDuration: '5 to 8 Days (3 Nights Pattaya + 2 Nights Bangkok, or 4 Nights Phuket + 2 Nights Krabi)',
+      nearestAirport: 'Suvarnabhumi Airport Bangkok (BKK), Don Mueang Bangkok (DMK), and Phuket International Airport (HKT)',
+      nearestRailway: 'Bangkok Krung Thep Aphiwat Central Terminal with BTS Skytrain & MRT Metro network',
+      topAttractions: [
+        { name: 'Bangkok Grand Palace & Wat Phra Kaew', description: 'The historic royal residence with breathtaking Thai architecture and the sacred Emerald Buddha.' },
+        { name: 'Coral Island (Koh Larn) Pattaya', description: 'Crystal-clear waters, parasailing, sea walking, snorkeling, and white sandy beaches reached via speedboat.' },
+        { name: 'Phi Phi Islands & Maya Bay', description: 'World-famous emerald lagoons and towering limestone karst cliffs featured in Hollywood movies.' },
+        { name: 'Wat Arun (Temple of Dawn)', description: 'Iconic riverside Buddhist landmark adorned with colorful porcelain mosaics overlooking the Chao Phraya River.' },
+      ],
+      thingsToDo: [
+        'Take a private speedboat excursion to Coral Island with parasailing and banana boat rides',
+        'Cruise along the Chao Phraya River aboard an evening luxury international buffet dinner yacht',
+        'Explore Wat Pho (Reclining Buddha) and Wat Arun in central Bangkok',
+        'Visit the vibrant Pattaya Floating Market and world-renowned Alcazar Cabaret Show',
+        'Shop at Bangkok’s world-famous Pratunam markets, Platinum Mall, and Iconsiam riverside complex',
+      ],
+      localCuisine: [
+        { dish: 'Pad Thai', description: 'Stir-fried rice noodles with tofu, fresh sprouts, roasted peanuts, and tamarind sauce.' },
+        { dish: 'Tom Yum Goong', description: 'Aromatic spicy and sour lemongrass broth with kaffir lime and galangal.' },
+        { dish: 'Mango Sticky Rice (Khao Niew Mamuang)', description: 'Ripe sweet Thai honey mango served over warm coconut-infused sticky rice.' },
+        { dish: 'Indian Cuisine in Bangkok & Pattaya', description: 'Abundant certified pure vegetarian, North/South Indian, and Jain restaurants across Sukhumvit and Pattaya Beach Road.' },
+      ],
+      travelTips: [
+        'Indian passport holders can avail visa-free or Visa on Arrival access with a valid passport (minimum 6 months validity) and confirmed return flights.',
+        'Dress modestly when visiting temples: shoulders and knees must be respectfully covered.',
+        'Carry Thai Baht (THB) in cash for street vendors and local markets, while hotels and malls accept international credit/debit cards.',
+        'Holidays Hunt private transfers ensure seamless English-speaking chauffeurs from airport to hotel without taxi negotiation.',
+      ],
+      faqs: [
+        {
+          question: '1. Do Indian citizens need a visa to travel to Thailand?',
+          answer: 'Indian passport holders enjoy Visa-Free entry or straightforward Visa on Arrival / E-Visa arrangements for tourism stays. You only need a passport with at least 6 months validity, confirmed return flight tickets, and proof of hotel bookings.',
+        },
+        {
+          question: '2. Is vegetarian and Indian food easily available in Thailand?',
+          answer: 'Yes, absolutely! Bangkok, Pattaya, and Phuket have hundreds of pure vegetarian and Jain restaurants serving authentic Indian thalis, dosas, and curries, particularly along Sukhumvit Road in Bangkok and Beach Road in Pattaya.',
+        },
+        {
+          question: '3. What is the ideal package duration for a first-time Thailand trip?',
+          answer: 'A 5-Night / 6-Day tour is the most popular combination: 3 Nights in Pattaya (for beaches, water sports, and Coral Island) plus 2 Nights in Bangkok (for temple tours, river dinner cruise, and duty-free shopping).',
+        },
+        {
+          question: '4. How do transfers work between Bangkok and Pattaya?',
+          answer: 'Pattaya is located only 140 km from Suvarnabhumi Airport (approx. 1.5 to 2 hours drive). Holidays Hunt provides private air-conditioned cab transfers directly from the airport to your Pattaya hotel.',
+        },
+        {
+          question: '5. What currency should I carry to Thailand?',
+          answer: 'The local currency is Thai Baht (THB). It is best to exchange a small amount of INR or USD into Thai Baht at the airport or carry an international forex debit card for convenient ATM and POS payments.',
+        },
+      ],
+    },
+  },
 };
 
 export const POPULAR_DESTINATION_SLUGS = [
   'jammu-kashmir',
   'himachal',
+  'thailand',
 ];
 
 export function getDestinationBySlug(slug?: string | null): DestinationMeta | undefined {
@@ -380,6 +476,17 @@ export function getDestinationBySlug(slug?: string | null): DestinationMeta | un
     clean === 'pangong'
   ) {
     return DESTINATIONS_REGISTRY['ladakh'];
+  }
+
+  if (
+    clean === 'thailand' ||
+    clean === 'thai' ||
+    clean === 'bangkok' ||
+    clean === 'pattaya' ||
+    clean === 'phuket' ||
+    clean === 'krabi'
+  ) {
+    return DESTINATIONS_REGISTRY['thailand'];
   }
 
   // Fuzzy match
