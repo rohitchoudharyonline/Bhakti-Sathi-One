@@ -8,7 +8,7 @@
 
 import { saveAllMediaAssetsToDb } from '../utils/mediaStorage';
 import { loadCityPagesFromIdb, saveCityPagesToIdb } from '../utils/cityPagesStorage';
-import { DestinationMeta, DESTINATIONS_REGISTRY } from '../data/destinationsData';
+import { DestinationMeta } from '../data/destinationsData';
 import type { CityLandingPage } from '../types/cms';
 
 export interface SyncedRegistryDef {
@@ -696,16 +696,6 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
           }
         }
       }
-      // Ensure all built-in DESTINATIONS_REGISTRY (Jammu & Kashmir, Himachal, Thailand)
-      // are ALWAYS part of the destinations map unless explicitly deleted in localDeletedDestinationSlugs!
-      for (const [slug, builtinDest] of Object.entries(DESTINATIONS_REGISTRY)) {
-        const cleanSlug = String(slug || '').trim().toLowerCase();
-        if (!cleanSlug || !builtinDest || localDeletedDestinationSlugs.has(cleanSlug)) continue;
-        if (!mergedDestMap[cleanSlug]) {
-          mergedDestMap[cleanSlug] = builtinDest;
-          destinationsNeedRetrySync = true;
-        }
-      }
       if (Object.keys(mergedDestMap).length > 0 || destinationItem) {
         serverItemsByKey.set('hh_destinations_registry_v2', {
           id: 'registry-destinations',
@@ -1200,15 +1190,9 @@ function buildSyncHeaders(): Record<string, string> {
     'Accept': 'application/json',
   };
   const token = typeof window !== 'undefined' ? window.localStorage.getItem('bs_cms_session_token') : null;
-  const pinToken = typeof window !== 'undefined' ? window.localStorage.getItem('bs_cms_pin_token') : null;
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
     headers['X-CMS-Token'] = token;
-  } else if (pinToken) {
-    headers['Authorization'] = `Bearer ${pinToken}`;
-  }
-  if (pinToken) {
-    headers['X-PIN-Token'] = pinToken;
   }
   return headers;
 }
@@ -1554,15 +1538,9 @@ export async function syncRegistryToServer(
         'Accept': 'application/json',
       };
       const token = typeof window !== 'undefined' ? window.localStorage.getItem('bs_cms_session_token') : null;
-      const pinToken = typeof window !== 'undefined' ? window.localStorage.getItem('bs_cms_pin_token') : null;
       if (token) {
         syncHeaders['Authorization'] = `Bearer ${token}`;
         syncHeaders['X-CMS-Token'] = token;
-      } else if (pinToken) {
-        syncHeaders['Authorization'] = `Bearer ${pinToken}`;
-      }
-      if (pinToken) {
-        syncHeaders['X-PIN-Token'] = pinToken;
       }
 
       // 1. Try PUT first (deterministic record update)
@@ -1699,15 +1677,9 @@ export async function saveDestinationToServer(destination: DestinationMeta): Pro
       'Accept': 'application/json',
     };
     const token = window.localStorage.getItem('bs_cms_session_token');
-    const pinToken = window.localStorage.getItem('bs_cms_pin_token');
     if (token) {
       syncHeaders['Authorization'] = `Bearer ${token}`;
       syncHeaders['X-CMS-Token'] = token;
-    } else if (pinToken) {
-      syncHeaders['Authorization'] = `Bearer ${pinToken}`;
-    }
-    if (pinToken) {
-      syncHeaders['X-PIN-Token'] = pinToken;
     }
 
     // Always stamp updated_at so merge logic keeps the newest local edit
@@ -1844,15 +1816,9 @@ export async function deleteDestinationFromServer(slug: string): Promise<boolean
 
     const syncHeaders: Record<string, string> = {};
     const token = window.localStorage.getItem('bs_cms_session_token');
-    const pinToken = window.localStorage.getItem('bs_cms_pin_token');
     if (token) {
       syncHeaders['Authorization'] = `Bearer ${token}`;
       syncHeaders['X-CMS-Token'] = token;
-    } else if (pinToken) {
-      syncHeaders['Authorization'] = `Bearer ${pinToken}`;
-    }
-    if (pinToken) {
-      syncHeaders['X-PIN-Token'] = pinToken;
     }
     const res = await fetch(`/api/destinations/${encodeURIComponent(slug)}`, {
       method: 'DELETE',

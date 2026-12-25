@@ -21,42 +21,8 @@ function normalizeDestinationRegistry(value: unknown): Record<string, any> {
   return {};
 }
 
-const DEFAULT_THAILAND_DESTINATION = {
-  id: 'thailand',
-  slug: 'thailand',
-  name: 'Thailand',
-  displayName: 'Thailand',
-  state: 'Thailand',
-  destinationType: 'regular',
-  isInternational: true,
-  tagline: 'Bangkok Temples, Pattaya Coral Island & Phuket Tropical Beaches',
-  heroImage: 'https://images.unsplash.com/photo-1506665531395-7d347d0d127c?auto=format&fit=crop&w=1600&q=85',
-  guideTitle: 'Thailand Luxury Holiday & Island Hopping Guide',
-  weatherInfo: '26°C - 33°C (Tropical Beach & Island Weather)',
-  bestSeason: 'November to April (Pleasant dry season & beach weather)',
-  startingPrice: 24999,
-  popularCities: ['Bangkok (Sukhumvit & Silom)', 'Pattaya & Coral Island', 'Phuket (Patong Beach & Kata)', 'Krabi (Ao Nang & Railay)', 'Phi Phi Islands'],
-  guide: {
-    overview: 'Thailand is Southeast Asia’s most beloved holiday destination, blending centuries-old Buddhist temples, bustling floating markets, world-class nightlife, and breathtaking island beaches.',
-    bestTimeToVisit: 'November to April brings bright sunny days, calm turquoise seas, and pleasant evening breezes.',
-    idealDuration: '5 to 8 Days',
-    nearestAirport: 'Suvarnabhumi Airport Bangkok (BKK) & Don Mueang (DMK)',
-    nearestRailway: 'Bangkok Krung Thep Aphiwat Central Terminal with BTS Skytrain & MRT Metro network',
-    topAttractions: [
-      { name: 'Bangkok Grand Palace & Wat Phra Kaew', description: 'The historic royal residence with breathtaking Thai architecture and the sacred Emerald Buddha.' },
-      { name: 'Coral Island (Koh Larn) Pattaya', description: 'Crystal-clear waters, parasailing, sea walking, snorkeling, and white sandy beaches reached via speedboat.' },
-      { name: 'Phi Phi Islands & Maya Bay', description: 'World-famous emerald lagoons and towering limestone karst cliffs.' },
-      { name: 'Wat Arun (Temple of Dawn)', description: 'Iconic riverside Buddhist landmark adorned with colorful porcelain mosaics overlooking the Chao Phraya River.' },
-    ],
-  },
-};
-
 function getDestinationMap(value: unknown): Record<string, any> {
-  const map = normalizeDestinationRegistry(value);
-  if (!map['thailand']) {
-    map['thailand'] = DEFAULT_THAILAND_DESTINATION;
-  }
-  return map;
+  return normalizeDestinationRegistry(value);
 }
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
@@ -190,10 +156,7 @@ export default {
 
     const requireCms = async () => {
       const e = await cmsToken();
-      if (e && cmsEmails.has(e.toLowerCase())) return e.toLowerCase();
-      const pinOk = await pinTokenCheck();
-      if (pinOk) return 'pin-admin';
-      return null;
+      return e && cmsEmails.has(e.toLowerCase()) ? e.toLowerCase() : null;
     };
     const requireUser = async () => verifyToken(cookies(request).bs_user_session, cmsSecret);
 
@@ -1322,17 +1285,46 @@ export default {
                   ? JSON.parse(b.structured_content)
                   : (b.structured_content || {});
                 const rawValue = structured && typeof structured.value === 'string' ? structured.value : structured?.value;
-                const destinations = typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue;
-                const incoming = new Set(
-                  destinations && typeof destinations === 'object'
-                    ? (Array.isArray(destinations)
-                        ? destinations.map((d: any) => String(d?.slug || d?.id || '').trim().toLowerCase())
-                        : Object.keys(destinations).map((k) => k.trim().toLowerCase()))
-                    : []
-                );
-                if (!incoming.has('jammu-kashmir')) {
+                const incomingMap = normalizeDestinationRegistry(rawValue);
+
+                // Non-destructive merge: never let a stale browser sync silently erase
+                // user-created destinations (e.g. Thailand) already saved in D1.
+                // Explicit deletions go through DELETE /api/destinations/:slug.
+                const existingRow = await env.DB.prepare('SELECT structured_content FROM contents WHERE id=?').bind('registry-destinations').first();
+                let existingMap: Record<string, any> = {};
+                if (existingRow?.structured_content) {
+                  try {
+                    const existingStructured = JSON.parse(String(existingRow.structured_content));
+                    existingMap = normalizeDestinationRegistry(existingStructured?.value ?? existingStructured);
+                  } catch {}
+                }
+
+                const mergedMap: Record<string, any> = { ...existingMap };
+                for (const [rawSlug, dest] of Object.entries(incomingMap)) {
+                  const cleanSlug = String(rawSlug || '').trim().toLowerCase();
+                  if (!cleanSlug || !dest || typeof dest !== 'object') continue;
+                  const current = mergedMap[cleanSlug];
+                  if (!current) {
+                    mergedMap[cleanSlug] = dest;
+                  } else {
+                    const currentTs = new Date(current?.updated_at || current?.updatedAt || 0).getTime() || 0;
+                    const incomingTs = new Date((dest as any)?.updated_at || (dest as any)?.updatedAt || 0).getTime() || 0;
+                    if (incomingTs >= currentTs) {
+                      mergedMap[cleanSlug] = dest;
+                    }
+                  }
+                }
+
+                if (!mergedMap['jammu-kashmir']) {
                   return json({ error: 'Destination registry rejected: Jammu & Kashmir must remain intact.' }, 409, privateHeaders(env, request));
                 }
+
+                b.structured_content = {
+                  ...structured,
+                  storageKey: 'hh_destinations_registry_v2',
+                  value: JSON.stringify(mergedMap),
+                  updatedAt: new Date().toISOString(),
+                };
               } catch {
                 return json({ error: 'Destination registry rejected: invalid registry payload.' }, 400, privateHeaders(env, request));
               }

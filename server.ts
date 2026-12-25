@@ -472,7 +472,7 @@ async function requireCmsSession(req: Request, res: Response, next: NextFunction
   try {
     if (!isProduction) return next();
     const email = await establishCmsIdentity(req, res);
-    if (!email && !readPinSession(req)) return res.status(401).json({ error: 'CMS authorization required.' });
+    if (!email) return res.status(401).json({ error: 'CMS authorization required.' });
     return next();
   } catch (error) {
     console.error('CMS authorization error:', error);
@@ -1337,6 +1337,41 @@ app.put('/api/contents/:id', async (req, res) => {
   const title = cleanText(b.title || id, 300);
   const slug = cleanText(b.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), 200);
   const now = new Date().toISOString();
+  let nextStructured = b.structured_content;
+  if (id === 'registry-destinations' || slug === 'hh_destinations_registry_v2') {
+    try {
+      const existingRow = serverContentsStore.get('registry-destinations');
+      const existingRaw = existingRow?.structured_content?.value;
+      const existingMap: Record<string, any> = existingRaw
+        ? (typeof existingRaw === 'string' ? JSON.parse(existingRaw) : existingRaw)
+        : {};
+      const incomingRaw = b.structured_content?.value;
+      const incomingMap: Record<string, any> = incomingRaw
+        ? (typeof incomingRaw === 'string' ? JSON.parse(incomingRaw) : incomingRaw)
+        : {};
+      if (incomingMap && typeof incomingMap === 'object' && !Array.isArray(incomingMap)) {
+        const merged: Record<string, any> = { ...(existingMap && typeof existingMap === 'object' ? existingMap : {}) };
+        for (const [rawSlug, dest] of Object.entries(incomingMap)) {
+          const cleanSlug = String(rawSlug || '').trim().toLowerCase();
+          if (!cleanSlug || !dest || typeof dest !== 'object') continue;
+          const current = merged[cleanSlug];
+          if (!current) {
+            merged[cleanSlug] = dest;
+          } else {
+            const currentTs = new Date(current?.updated_at || current?.updatedAt || 0).getTime() || 0;
+            const incomingTs = new Date((dest as any)?.updated_at || (dest as any)?.updatedAt || 0).getTime() || 0;
+            if (incomingTs >= currentTs) merged[cleanSlug] = dest;
+          }
+        }
+        nextStructured = {
+          ...(typeof b.structured_content === 'object' && b.structured_content ? b.structured_content : {}),
+          storageKey: 'hh_destinations_registry_v2',
+          value: JSON.stringify(merged),
+          updatedAt: now,
+        };
+      }
+    } catch {}
+  }
   const row: ContentRow = {
     id,
     content_type: cleanText(b.content_type || 'tour', 80),
@@ -1345,7 +1380,7 @@ app.put('/api/contents/:id', async (req, res) => {
     subtitle: cleanText(b.subtitle, 500),
     summary: cleanText(b.summary, 3000),
     body: cleanText(b.body, 50000),
-    structured_content: b.structured_content,
+    structured_content: nextStructured,
     seo_title: cleanText(b.seo_title, 200),
     seo_description: cleanText(b.seo_description, 500),
     seo_keywords: cleanText(b.seo_keywords, 500),

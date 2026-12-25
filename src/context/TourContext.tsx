@@ -541,7 +541,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!saved) return { ...DESTINATIONS_REGISTRY };
       const parsed = JSON.parse(saved);
       if (!parsed || typeof parsed !== 'object') return { ...DESTINATIONS_REGISTRY };
-      const map: Record<string, DestinationMeta> = { ...DESTINATIONS_REGISTRY };
+      const map: Record<string, DestinationMeta> = {};
       const entries = Array.isArray(parsed)
         ? parsed.map((item: any) => [String(item?.slug || item?.id || ''), item] as const)
         : Object.entries(parsed);
@@ -551,7 +551,11 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
           map[String(sanitized.slug || slug).toLowerCase()] = sanitized;
         }
       }
-      return map;
+      // If user has created destinations in CMS, ONLY use those! No dummy injection.
+      if (Object.keys(map).length > 0) {
+        return map;
+      }
+      return { ...DESTINATIONS_REGISTRY };
     } catch {
       return { ...DESTINATIONS_REGISTRY };
     }
@@ -2045,7 +2049,17 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (Object.keys(cleanServerDests).length > 0) {
           setDestinations((prev) => {
-            const next = { ...DESTINATIONS_REGISTRY, ...prev, ...cleanServerDests };
+            const next: Record<string, DestinationMeta> = { ...prev };
+            for (const [slug, serverDest] of Object.entries(cleanServerDests)) {
+              const existing = next[slug];
+              if (!existing) {
+                next[slug] = serverDest;
+              } else {
+                const existingTs = new Date((existing as any)?.updated_at || (existing as any)?.updatedAt || 0).getTime() || 0;
+                const serverTs = new Date((serverDest as any)?.updated_at || (serverDest as any)?.updatedAt || 0).getTime() || 0;
+                if (serverTs >= existingTs) next[slug] = serverDest;
+              }
+            }
             try {
               localStorage.setItem(STORAGE_KEYS.DESTINATIONS, JSON.stringify(next));
               const deleted = getDeletedItems('hh_deleted_destination_slugs');
@@ -2254,11 +2268,17 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
               localStorage.setItem('hh_deleted_destination_slugs', JSON.stringify(remainingDeleted));
             } catch {}
             setDestinations((prev) => {
-              const merged: Record<string, DestinationMeta> = { ...DESTINATIONS_REGISTRY, ...clean };
+              const merged: Record<string, DestinationMeta> = { ...clean };
               for (const [slug, dest] of Object.entries(prev)) {
                 const normSlug = String(slug || '').trim().toLowerCase();
-                if (normSlug && dest && !merged[normSlug] && !deletedSet.has(normSlug)) {
+                if (!normSlug || !dest || deletedSet.has(normSlug)) continue;
+                const serverEntry = merged[normSlug];
+                if (!serverEntry) {
                   merged[normSlug] = dest;
+                } else {
+                  const localTs = new Date((dest as any)?.updated_at || (dest as any)?.updatedAt || 0).getTime() || 0;
+                  const serverTs = new Date((serverEntry as any)?.updated_at || (serverEntry as any)?.updatedAt || 0).getTime() || 0;
+                  if (localTs > serverTs) merged[normSlug] = dest;
                 }
               }
               return merged;
@@ -2874,12 +2894,13 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Destinations Operations
   const addDestination = (newDest: Omit<DestinationMeta, 'id'>): string => {
-    const slug = newDest.slug || newDest.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const slug = (newDest.slug || newDest.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).trim().toLowerCase();
     const id = slug;
     const destinationItem: DestinationMeta = {
       ...newDest,
       id,
       slug,
+      ...( { updated_at: new Date().toISOString() } as any ),
     };
     unmarkItemDeleted('hh_deleted_destination_slugs', slug);
     setDestinations((prev) => {
@@ -2897,18 +2918,22 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateDestination = (updatedDest: DestinationMeta) => {
-    unmarkItemDeleted('hh_deleted_destination_slugs', updatedDest.slug);
+    const stampedDest: DestinationMeta = {
+      ...updatedDest,
+      ...( { updated_at: new Date().toISOString() } as any ),
+    };
+    unmarkItemDeleted('hh_deleted_destination_slugs', stampedDest.slug);
     setDestinations((prev) => {
       const next = {
         ...prev,
-        [updatedDest.slug]: updatedDest,
+        [stampedDest.slug]: stampedDest,
       };
       try {
         localStorage.setItem(STORAGE_KEYS.DESTINATIONS, JSON.stringify(next));
       } catch {}
       return next;
     });
-    void saveDestinationToServer(updatedDest);
+    void saveDestinationToServer(stampedDest);
   };
 
   const deleteDestination = (slug: string) => {
