@@ -113,6 +113,20 @@ function publicHeaders(env: any, request: Request) {
 const privateHeaders = (env: any, request: Request) => ({ ...publicHeaders(env, request), 'Cache-Control': 'private, no-store, max-age=0', 'Pragma': 'no-cache' });
 const publicCacheHeaders = (env: any, request: Request) => ({ ...publicHeaders(env, request), 'Cache-Control': 'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400' });
 
+function getEdgeCache() {
+  try {
+    return typeof caches !== 'undefined' && (caches as any)?.default ? (caches as any).default : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasActiveCmsOrUserAuth(req: Request): boolean {
+  if (req.headers.has('Authorization') || req.headers.has('X-CMS-Token') || req.headers.has('X-PIN-Token')) return true;
+  const cookieHeader = req.headers.get('Cookie') || '';
+  return /(?:^|;\s*)(?:bs_cms_session|bs_cms_pin|bs_user_session)=/.test(cookieHeader);
+}
+
 export default {
   async fetch(request: Request, env: any, ctx: any): Promise<Response> {
     const url = new URL(request.url), pathname = url.pathname;
@@ -206,30 +220,25 @@ export default {
           });
         }
 
-        const getEdgeCache = () => {
-          try {
-            return typeof caches !== 'undefined' && (caches as any)?.default ? (caches as any).default : null;
-          } catch {
-            return null;
-          }
-        };
-
         const purgeSeoEdgeCaches = () => {
           const cache = getEdgeCache();
           if (!cache) return;
           const base = 'https://holidayshunt.com';
-          const targets = [
-            `${base}/sitemap.xml`,
-            `${base}/llms.txt`,
-            `${base}/llms-full.txt`,
-            `${base}/robots.txt`,
-            `${base}/api/city-pages`,
-            `${url.origin}/sitemap.xml`,
-            `${url.origin}/llms.txt`,
-            `${url.origin}/llms-full.txt`,
-            `${url.origin}/robots.txt`,
-            `${url.origin}/api/city-pages`,
+          const paths = [
+            '/sitemap.xml',
+            '/llms.txt',
+            '/llms-full.txt',
+            '/robots.txt',
+            '/api/city-pages',
+            '/api/destinations',
+            '/api/contents?type=shared_local_state',
+            '/api/contents/registry-destinations',
           ];
+          const targets: string[] = [];
+          for (const p of paths) {
+            targets.push(`${base}${p}`);
+            if (url.origin !== base) targets.push(`${url.origin}${p}`);
+          }
           const task = Promise.allSettled(
             targets.map((t) => cache.delete(new Request(t, { method: 'GET' })))
           );
@@ -325,13 +334,17 @@ export default {
           const version = String((row as any)?.updated_at || '0');
           const cache = getEdgeCache();
           const cacheKeyReq = new Request(`https://holidayshunt.com/__edge/city-pages?v=${encodeURIComponent(version)}`, { method: 'GET' });
-          if (cache) {
+          const isVersionedReq = url.searchParams.has('v');
+          const cityCacheControl = isVersionedReq
+            ? 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800'
+            : 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600';
+          if (cache && !url.searchParams.has('_nocache')) {
             const hit = await cache.match(cacheKeyReq);
             if (hit) {
               const h = new Headers(hit.headers);
               const pub = publicHeaders(env, request);
               for (const [k, v] of Object.entries(pub)) h.set(k, v);
-              h.set('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600');
+              h.set('Cache-Control', cityCacheControl);
               h.set('X-HH-Cache', 'HIT');
               return new Response(hit.body, { status: 200, headers: h });
             }
@@ -375,7 +388,7 @@ export default {
           const resHeaders = {
             ...publicHeaders(env, request),
             'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600',
+            'Cache-Control': cityCacheControl,
             'X-HH-Cache': 'MISS',
           };
           const resp = new Response(responseBody, { status: 200, headers: resHeaders });
@@ -407,9 +420,7 @@ export default {
                 status: 200,
                 headers: {
                   'Content-Type': 'text/plain; charset=utf-8',
-                  'Cache-Control': full
-                    ? 'public, max-age=600, s-maxage=7200, stale-while-revalidate=86400'
-                    : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+                  'Cache-Control': 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800',
                   'X-HH-Cache': 'HIT',
                 },
               });
@@ -535,9 +546,7 @@ export default {
           const llmsText = lines.join('\n');
           const llmsHeaders = {
             'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': full
-              ? 'public, max-age=600, s-maxage=7200, stale-while-revalidate=86400'
-              : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+            'Cache-Control': 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800',
             'X-HH-Cache': 'MISS',
           };
           if (cache && ctx && typeof ctx.waitUntil === 'function') {
@@ -646,7 +655,7 @@ export default {
                 status: 200,
                 headers: {
                   'Content-Type': 'application/xml; charset=UTF-8',
-                  'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+                  'Cache-Control': 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800',
                   'X-Content-Type-Options': 'nosniff',
                   'X-HH-Cache': 'HIT',
                 },
@@ -720,7 +729,7 @@ export default {
           ].join('\n');
           const sitemapHeaders = {
             'Content-Type': 'application/xml; charset=UTF-8',
-            'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+            'Cache-Control': 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800',
             'X-Content-Type-Options': 'nosniff',
             'X-HH-Cache': 'MISS',
           };
@@ -909,12 +918,23 @@ export default {
                 map = getDestinationMap(typeof parsed.value === 'string' ? parsed.value : (parsed.value || {}));
               } catch {}
             }
+            const bypassDestCache =
+              url.searchParams.has('_t') ||
+              url.searchParams.has('_nocache') ||
+              url.searchParams.has('nocache') ||
+              hasActiveCmsOrUserAuth(request);
+            const destHeaders = bypassDestCache
+              ? privateHeaders(env, request)
+              : {
+                  ...publicHeaders(env, request),
+                  'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600',
+                };
             if (targetSlug) {
               const dest = map[targetSlug];
-              if (!dest) return json({ error: 'Destination not found' }, 404, publicHeaders(env, request));
-              return json({ success: true, data: dest }, 200, publicHeaders(env, request));
+              if (!dest) return json({ error: 'Destination not found' }, 404, destHeaders);
+              return json({ success: true, data: dest }, 200, destHeaders);
             }
-            return json({ success: true, data: Object.values(map) }, 200, publicHeaders(env, request));
+            return json({ success: true, data: Object.values(map) }, 200, destHeaders);
           }
 
           if (['POST', 'PUT', 'DELETE'].includes(request.method)) {
@@ -966,6 +986,7 @@ export default {
               now
             ).run();
 
+            purgeSeoEdgeCaches();
             return json({ success: true, data: request.method === 'DELETE' ? null : (map[savedSlug] || map[Object.keys(map)[0]]) }, 200, privateHeaders(env, request));
           }
         }
@@ -974,7 +995,20 @@ export default {
           if (request.method === 'GET' && env.DB) {
             const parts = pathname.replace('/api/contents', '').replace(/^\/+/, '').split('/');
             let rows: any[] = [];
-            const isSharedSync = url.searchParams.get('type') === 'shared_local_state' || url.searchParams.has('_nocache');
+            const isBypassCache =
+              url.searchParams.has('_nocache') ||
+              url.searchParams.has('nocache') ||
+              url.searchParams.has('_t') ||
+              hasActiveCmsOrUserAuth(request);
+            const isSharedList = url.searchParams.get('type') === 'shared_local_state';
+            const contentHeaders = isBypassCache
+              ? privateHeaders(env, request)
+              : isSharedList
+                ? {
+                    ...publicHeaders(env, request),
+                    'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600',
+                  }
+                : publicCacheHeaders(env, request);
 
             if (!parts[0]) {
               const type = text(url.searchParams.get('type'), 80);
@@ -991,13 +1025,13 @@ export default {
                 ? await env.DB.prepare('SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE slug=? AND status=?').bind(key, 'published').all()
                 : await env.DB.prepare('SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE id=? AND status=?').bind(key, 'published').all();
               rows = q.results || [];
-              if (!rows.length) return json({ error: 'Content not found' }, 404, isSharedSync ? privateHeaders(env, request) : publicCacheHeaders(env, request));
+              if (!rows.length) return json({ error: 'Content not found' }, 404, contentHeaders);
             }
 
             for (const r of rows) {
               try { r.structured_content = r.structured_content ? JSON.parse(r.structured_content) : null; } catch { r.structured_content = null; }
             }
-            return json({ success: true, data: parts[0] ? rows[0] : rows }, 200, isSharedSync ? privateHeaders(env, request) : publicCacheHeaders(env, request));
+            return json({ success: true, data: parts[0] ? rows[0] : rows }, 200, contentHeaders);
           }
 
           if (['POST', 'PUT', 'DELETE'].includes(request.method)) {
@@ -1563,7 +1597,11 @@ export default {
               now,
               now
             ).run();
-            if (id.startsWith('registry-')) purgeSeoEdgeCaches();
+            // Skip purging intermediate city-page chunks; the manifest row (registry-city-pages-v1)
+            // is written last once all chunks succeed, avoiding 40+ redundant purges per upload.
+            if (id.startsWith('registry-') && !id.startsWith('registry-city-pages-chunk-')) {
+              purgeSeoEdgeCaches();
+            }
             return json({ success: true, id, slug }, 200, privateHeaders(env, request));
           }
         }
@@ -2289,6 +2327,27 @@ ${command}`;
 
     const injectSeoIntoHtml = async (htmlResponse: Response, reqUrl: URL): Promise<Response> => {
       try {
+        const normPathForCache = reqUrl.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+        const canEdgeCacheHtml =
+          request.method === 'GET' &&
+          !reqUrl.searchParams.has('_nocache') &&
+          !hasActiveCmsOrUserAuth(request) &&
+          !normPathForCache.startsWith('/admin-rudra-0712') &&
+          !normPathForCache.startsWith('/cms') &&
+          !normPathForCache.startsWith('/admin');
+        const htmlCache = canEdgeCacheHtml ? getEdgeCache() : null;
+        const htmlCacheKey = htmlCache
+          ? new Request(`https://holidayshunt.com/__edge/html${normPathForCache}`, { method: 'GET' })
+          : null;
+        if (htmlCache && htmlCacheKey) {
+          const hit = await htmlCache.match(htmlCacheKey);
+          if (hit) {
+            const h = new Headers(hit.headers);
+            h.set('X-HH-Cache', 'HIT');
+            return new Response(hit.body, { status: hit.status, headers: h });
+          }
+        }
+
         const seo = await resolveDynamicPageSeo(reqUrl);
         if (!seo) return htmlResponse;
 
@@ -2376,8 +2435,18 @@ ${command}`;
 
         const headers = new Headers(htmlResponse.headers);
         headers.delete('content-length');
-        headers.set('Cache-Control', 'no-cache');
-        return new Response(html, { status: htmlResponse.status, headers });
+        const isPrivateHtml = normPathForCache.startsWith('/admin-rudra-0712') || normPathForCache.startsWith('/cms') || normPathForCache.startsWith('/admin');
+        if (isPrivateHtml) {
+          headers.set('Cache-Control', 'private, no-store, max-age=0');
+        } else {
+          headers.set('Cache-Control', 'public, max-age=60, s-maxage=1800, stale-while-revalidate=86400');
+          headers.set('X-HH-Cache', 'MISS');
+        }
+        const finalResp = new Response(html, { status: htmlResponse.status, headers });
+        if (!isPrivateHtml && htmlResponse.status === 200 && htmlCache && htmlCacheKey && ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(htmlCache.put(htmlCacheKey, finalResp.clone()));
+        }
+        return finalResp;
       } catch (err) {
         console.error('SSR SEO injection notice:', err);
         return htmlResponse;

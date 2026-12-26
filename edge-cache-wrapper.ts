@@ -1,20 +1,44 @@
 import app from './cms-auth-wrapper';
 
-const PUBLIC_API_PREFIXES = ['/api/contents', '/sitemap.xml', '/llms.txt', '/llms-full.txt', '/robots.txt'];
+const PUBLIC_API_PREFIXES = [
+  '/api/contents',
+  '/api/destinations',
+  '/api/city-pages',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/llms-full.txt',
+  '/robots.txt',
+];
+
+const LONG_TTL_PATHS = new Set(['/sitemap.xml', '/llms.txt', '/llms-full.txt', '/robots.txt']);
 
 type EdgeCacheStorage = {
   match(request: Request): Promise<Response | undefined>;
   put(request: Request, response: Response): Promise<void>;
 };
 
+function hasAuthCookie(request: Request): boolean {
+  const cookieHeader = request.headers.get('Cookie') || '';
+  if (!cookieHeader) return false;
+  return /(?:^|;\s*)(?:bs_cms_session|bs_cms_pin|bs_user_session)=/.test(cookieHeader);
+}
+
 function isPublicCacheable(request: Request) {
   const url = new URL(request.url);
   if (request.method !== 'GET') return false;
   if (!PUBLIC_API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) return false;
-  // Never share-cache requests carrying authentication/session state on /api/ routes.
-  if (url.pathname.startsWith('/api/') && (request.headers.has('Authorization') || request.headers.has('Cookie') || request.headers.has('X-CMS-Token'))) return false;
-  // Never cache CMS synchronization registries or explicitly non-cached requests
-  if (url.searchParams.get('type') === 'shared_local_state' || url.searchParams.has('_nocache') || url.searchParams.has('nocache')) return false;
+  // Never share-cache requests carrying active auth/session credentials on /api/ routes.
+  // Ignore unrelated third-party cookies (e.g. analytics) so public visitors stay cacheable.
+  if (url.pathname.startsWith('/api/') && (
+    request.headers.has('Authorization') ||
+    request.headers.has('X-CMS-Token') ||
+    request.headers.has('X-PIN-Token') ||
+    hasAuthCookie(request)
+  )) {
+    return false;
+  }
+  // Never cache explicitly non-cached requests
+  if (url.searchParams.has('_nocache') || url.searchParams.has('nocache') || url.searchParams.has('_t')) return false;
   const cc = (request.headers.get('Cache-Control') || '').toLowerCase();
   if (cc.includes('no-store') || cc.includes('no-cache')) return false;
   return true;
@@ -26,11 +50,21 @@ function cacheKey(request: Request) {
   return new Request(url.toString(), { method: 'GET' });
 }
 
-function withEdgeCacheHeaders(response: Response) {
+function withEdgeCacheHeaders(request: Request, response: Response) {
+  const url = new URL(request.url);
   const headers = new Headers(response.headers);
-  headers.set('Cache-Control', 'public, max-age=60, s-maxage=86400, stale-while-revalidate=604800');
-  headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-  headers.set('CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+  const isVersionedCityPages = url.pathname === '/api/city-pages' && url.searchParams.has('v');
+  const isLongTtl = LONG_TTL_PATHS.has(url.pathname) || isVersionedCityPages;
+  if (isLongTtl) {
+    headers.set('Cache-Control', 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800');
+    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    headers.set('CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+  } else {
+    // Public API registries refresh automatically every 5 min and are purged on CMS writes.
+    headers.set('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600');
+    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    headers.set('CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -49,7 +83,7 @@ export default {
 
     const response = await app.fetch(request, env, ctx);
     if (response.ok) {
-      const cached = withEdgeCacheHeaders(response);
+      const cached = withEdgeCacheHeaders(request, response);
       ctx.waitUntil(cache.put(key, cached.clone()));
       const headers = new Headers(cached.headers);
       headers.set('X-Bhakti-Cache', 'MISS');

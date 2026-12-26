@@ -470,14 +470,29 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
     // Purge stale browser copies first so legacy/dummy content cannot flash or be pushed back.
     clearSharedRegistryCache();
 
-    const response = await fetch('/api/contents?type=shared_local_state&_nocache=' + Date.now(), {
-      credentials: 'include',
-      cache: 'no-store',
-      headers: {
-        'Accept': 'application/json',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-      },
-    });
+    const lowerPath = window.location.pathname.toLowerCase();
+    const isCmsFreshView =
+      lowerPath === '/admin-rudra-0712' ||
+      lowerPath.startsWith('/admin-rudra-0712/') ||
+      lowerPath.startsWith('/cms') ||
+      lowerPath.startsWith('/admin');
+
+    const contentsUrl = isCmsFreshView
+      ? '/api/contents?type=shared_local_state&_nocache=' + Date.now()
+      : '/api/contents?type=shared_local_state';
+    const response = await fetch(contentsUrl, isCmsFreshView
+      ? {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+          },
+        }
+      : {
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json' },
+        });
 
     if (!response.ok) {
       console.warn(`[ContentSync] Server returned status ${response.status}. Restoring locally-created guides instead of losing them.`);
@@ -982,17 +997,54 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
           if (Array.isArray(parsedServerCity)) {
             serverCities = parsedServerCity;
           } else if (parsedServerCity && typeof parsedServerCity === 'object' && parsedServerCity.__hhChunked === true) {
-            serverCitiesFetchOk = false;
-            const fullRes = await fetch('/api/city-pages?_nocache=' + Date.now(), {
-              credentials: 'include',
-              cache: 'no-store',
-              headers: { Accept: 'application/json' },
-            }).catch(() => null);
-            if (fullRes && fullRes.ok) {
-              const fullJson = await fullRes.json().catch(() => null);
-              if (Array.isArray(fullJson?.data)) {
-                serverCities = fullJson.data;
-                serverCitiesFetchOk = true;
+            const manifestVersion = String(parsedServerCity.updatedAt || '');
+            const expectedCount = Number(parsedServerCity.totalCount || 0);
+            let cachedManifestVersion = '';
+            try {
+              cachedManifestVersion = window.localStorage.getItem('hh_city_manifest_updated_at') || '';
+            } catch {}
+
+            // Reuse the local IndexedDB copy on normal visits when the server manifest
+            // version hasn't changed — avoids re-downloading the full ~26MB JSON bundle.
+            const canReuseIdb =
+              !isCmsFreshView &&
+              Boolean(manifestVersion) &&
+              cachedManifestVersion === manifestVersion &&
+              localCitiesFromIdb.length > 0 &&
+              (expectedCount === 0 || localCitiesFromIdb.length >= expectedCount);
+
+            if (canReuseIdb) {
+              serverCities = localCitiesFromIdb;
+              serverCitiesFetchOk = true;
+            } else {
+              serverCitiesFetchOk = false;
+              const cityPagesUrl = isCmsFreshView
+                ? '/api/city-pages?_nocache=' + Date.now()
+                : (manifestVersion
+                    ? '/api/city-pages?v=' + encodeURIComponent(manifestVersion)
+                    : '/api/city-pages');
+              const fullRes = await fetch(
+                cityPagesUrl,
+                isCmsFreshView
+                  ? {
+                      credentials: 'include',
+                      cache: 'no-store',
+                      headers: { Accept: 'application/json' },
+                    }
+                  : {
+                      credentials: 'same-origin',
+                      headers: { Accept: 'application/json' },
+                    }
+              ).catch(() => null);
+              if (fullRes && fullRes.ok) {
+                const fullJson = await fullRes.json().catch(() => null);
+                if (Array.isArray(fullJson?.data)) {
+                  serverCities = fullJson.data;
+                  serverCitiesFetchOk = true;
+                  if (manifestVersion) {
+                    try { window.localStorage.setItem('hh_city_manifest_updated_at', manifestVersion); } catch {}
+                  }
+                }
               }
             }
           }
@@ -1404,7 +1456,10 @@ export async function syncCityPagesToServer(
 
     const now = Date.now();
     lastSyncedTimestamps.set('hh_city_landing_pages_v1', now);
-    try { window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(now)); } catch {}
+    try {
+      window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(now));
+      window.localStorage.setItem('hh_city_manifest_updated_at', nowIso);
+    } catch {}
     emitCitySyncStatus({ state: 'done', uploaded: chunks.length, total: chunks.length });
     return { ok: true, chunks: chunks.length };
   };
@@ -1635,14 +1690,28 @@ export async function syncRegistryToServer(
 export async function fetchDestinationsFromServer(): Promise<Record<string, DestinationMeta> | null> {
   if (typeof window === 'undefined') return null;
   try {
-    const res = await fetch('/api/destinations?_t=' + Date.now(), {
-      credentials: 'include',
-      cache: 'no-store',
-      headers: {
-        'Accept': 'application/json',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-      },
-    });
+    const lowerPath = window.location.pathname.toLowerCase();
+    const isCmsFreshView =
+      lowerPath === '/admin-rudra-0712' ||
+      lowerPath.startsWith('/admin-rudra-0712/') ||
+      lowerPath.startsWith('/cms') ||
+      lowerPath.startsWith('/admin');
+    const res = await fetch(
+      isCmsFreshView ? '/api/destinations?_t=' + Date.now() : '/api/destinations',
+      isCmsFreshView
+        ? {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: {
+              'Accept': 'application/json',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+            },
+          }
+        : {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' },
+          }
+    );
     if (!res.ok) return null;
     const json = await res.json().catch(() => null);
     if (json && json.success) {
