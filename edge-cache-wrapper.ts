@@ -1,6 +1,6 @@
 import app from './cms-auth-wrapper';
 
-const PUBLIC_API_PREFIXES = ['/api/contents'];
+const PUBLIC_API_PREFIXES = ['/api/contents', '/sitemap.xml', '/llms.txt', '/llms-full.txt', '/robots.txt'];
 
 type EdgeCacheStorage = {
   match(request: Request): Promise<Response | undefined>;
@@ -11,8 +11,8 @@ function isPublicCacheable(request: Request) {
   const url = new URL(request.url);
   if (request.method !== 'GET') return false;
   if (!PUBLIC_API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) return false;
-  // Never share-cache requests carrying authentication/session state.
-  if (request.headers.has('Authorization') || request.headers.has('Cookie') || request.headers.has('X-CMS-Token')) return false;
+  // Never share-cache requests carrying authentication/session state on /api/ routes.
+  if (url.pathname.startsWith('/api/') && (request.headers.has('Authorization') || request.headers.has('Cookie') || request.headers.has('X-CMS-Token'))) return false;
   // Never cache CMS synchronization registries or explicitly non-cached requests
   if (url.searchParams.get('type') === 'shared_local_state' || url.searchParams.has('_nocache') || url.searchParams.has('nocache')) return false;
   const cc = (request.headers.get('Cache-Control') || '').toLowerCase();

@@ -206,6 +206,36 @@ export default {
           });
         }
 
+        const getEdgeCache = () => {
+          try {
+            return typeof caches !== 'undefined' && (caches as any)?.default ? (caches as any).default : null;
+          } catch {
+            return null;
+          }
+        };
+
+        const purgeSeoEdgeCaches = () => {
+          const cache = getEdgeCache();
+          if (!cache) return;
+          const base = 'https://holidayshunt.com';
+          const targets = [
+            `${base}/sitemap.xml`,
+            `${base}/llms.txt`,
+            `${base}/llms-full.txt`,
+            `${base}/robots.txt`,
+            `${base}/api/city-pages`,
+            `${url.origin}/sitemap.xml`,
+            `${url.origin}/llms.txt`,
+            `${url.origin}/llms-full.txt`,
+            `${url.origin}/robots.txt`,
+            `${url.origin}/api/city-pages`,
+          ];
+          const task = Promise.allSettled(
+            targets.map((t) => cache.delete(new Request(t, { method: 'GET' })))
+          );
+          if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+        };
+
         const parseStoredValue = (structuredRaw: unknown): any => {
           try {
             const structured = structuredRaw ? JSON.parse(String(structuredRaw)) : {};
@@ -214,6 +244,30 @@ export default {
           } catch {
             return null;
           }
+        };
+
+        // Fast zero-reparse extractor: turns a stored chunk row into its inner JSON array elements string
+        // without double-parsing and re-stringifying thousands of city landing page objects.
+        const extractRawChunkArrayInner = (structuredRaw: unknown): { inner: string; count: number } => {
+          try {
+            const structured = structuredRaw ? JSON.parse(String(structuredRaw)) : {};
+            const raw = structured?.value ?? structured;
+            if (typeof raw === 'string') {
+              const trimmed = raw.trim();
+              if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                const body = trimmed.slice(1, -1).trim();
+                if (!body) return { inner: '', count: 0 };
+                // Fast approximate count via unique object id markers without full JSON.parse
+                const idMatches = body.match(/"id"\s*:\s*"city-page-/g);
+                return { inner: body, count: idMatches ? idMatches.length : 1 };
+              }
+            }
+            if (Array.isArray(raw)) {
+              if (raw.length === 0) return { inner: '', count: 0 };
+              return { inner: JSON.stringify(raw).slice(1, -1), count: raw.length };
+            }
+          } catch {}
+          return { inner: '', count: 0 };
         };
 
         const resolveChunkedCityPages = async (manifestOrArray: any): Promise<any[]> => {
@@ -226,7 +280,6 @@ export default {
           if (chunkCount === 0) return [];
           const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
           const merged: any[] = [];
-          // Query chunks in groups of 40 to stay safely within D1 parameter limits
           for (let start = 0; start < chunkIds.length; start += 40) {
             const slice = chunkIds.slice(start, start + 40);
             const ph = slice.map(() => '?').join(',');
@@ -267,15 +320,101 @@ export default {
         if (pathname === '/api/city-pages' && request.method === 'GET') {
           if (!env.DB) return json({ success: true, data: [], count: 0 }, 200, privateHeaders(env, request));
           const row = await env.DB.prepare(
-            'SELECT structured_content FROM contents WHERE id=? AND status=?'
+            'SELECT structured_content, updated_at FROM contents WHERE id=? AND status=?'
           ).bind('registry-city-pages-v1', 'published').first();
+          const version = String((row as any)?.updated_at || '0');
+          const cache = getEdgeCache();
+          const cacheKeyReq = new Request(`https://holidayshunt.com/__edge/city-pages?v=${encodeURIComponent(version)}`, { method: 'GET' });
+          if (cache) {
+            const hit = await cache.match(cacheKeyReq);
+            if (hit) {
+              const h = new Headers(hit.headers);
+              const pub = publicHeaders(env, request);
+              for (const [k, v] of Object.entries(pub)) h.set(k, v);
+              h.set('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600');
+              h.set('X-HH-Cache', 'HIT');
+              return new Response(hit.body, { status: 200, headers: h });
+            }
+          }
+
           const parsed = row ? parseStoredValue(row.structured_content) : null;
-          const pages = await resolveChunkedCityPages(parsed);
-          return json({ success: true, data: pages, count: pages.length }, 200, privateHeaders(env, request));
+          let responseBody: string;
+          if (Array.isArray(parsed)) {
+            responseBody = JSON.stringify({ success: true, data: parsed, count: parsed.length });
+          } else if (parsed && typeof parsed === 'object' && parsed.__hhChunked === true) {
+            const prefix = String(parsed.chunkPrefix || 'registry-city-pages-chunk-');
+            const chunkCount = Math.max(0, Math.min(500, Number(parsed.chunkCount || 0)));
+            const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
+            const parts: string[] = [];
+            let totalCount = Number(parsed.totalItems || 0);
+            let approxCount = 0;
+            for (let start = 0; start < chunkIds.length; start += 40) {
+              const slice = chunkIds.slice(start, start + 40);
+              const ph = slice.map(() => '?').join(',');
+              const chunkRows = ((await env.DB.prepare(
+                `SELECT id, structured_content FROM contents WHERE status=? AND id IN (${ph})`
+              ).bind('published', ...slice).all()).results || []);
+              const byChunkId = new Map<string, string>();
+              for (const cr of chunkRows) byChunkId.set(String(cr.id), String(cr.structured_content || ''));
+              for (const cid of slice) {
+                const rawChunk = byChunkId.get(cid);
+                if (!rawChunk) continue;
+                const extracted = extractRawChunkArrayInner(rawChunk);
+                if (extracted.inner) {
+                  parts.push(extracted.inner);
+                  approxCount += extracted.count;
+                }
+              }
+            }
+            const finalCount = totalCount > 0 ? totalCount : approxCount;
+            responseBody = `{"success":true,"data":[${parts.join(',')}],"count":${finalCount}}`;
+          } else {
+            responseBody = '{"success":true,"data":[],"count":0}';
+          }
+
+          const resHeaders = {
+            ...publicHeaders(env, request),
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600',
+            'X-HH-Cache': 'MISS',
+          };
+          const resp = new Response(responseBody, { status: 200, headers: resHeaders });
+          if (cache && ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(
+              cache.put(
+                cacheKeyReq,
+                new Response(responseBody, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+                  },
+                })
+              )
+            );
+          }
+          return resp;
         }
 
         if ((seoCleanPath === '/llms.txt' || seoCleanPath === '/llms-full.txt') && isReadMethod) {
           const full = seoCleanPath === '/llms-full.txt';
+          const cache = getEdgeCache();
+          const llmsCacheKey = new Request(`https://holidayshunt.com${seoCleanPath}`, { method: 'GET' });
+          if (cache && !url.searchParams.has('_nocache')) {
+            const hit = await cache.match(llmsCacheKey);
+            if (hit) {
+              return new Response(request.method === 'HEAD' ? null : hit.body, {
+                status: 200,
+                headers: {
+                  'Content-Type': 'text/plain; charset=utf-8',
+                  'Cache-Control': full
+                    ? 'public, max-age=600, s-maxage=7200, stale-while-revalidate=86400'
+                    : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+                  'X-HH-Cache': 'HIT',
+                },
+              });
+            }
+          }
           const baseUrl = 'https://holidayshunt.com';
           const byId = await loadSeoRegistries().catch(() => new Map<string, any>());
           const settings = byId.get('registry-agency-settings') || {};
@@ -295,8 +434,11 @@ export default {
           const guides = (Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : []).filter((g: any) => g?.slug && g?.status === 'published');
           const cityPages = (Array.isArray(byId.get('registry-city-pages-v1')) ? byId.get('registry-city-pages-v1') : []).filter((cp: any) => cp?.slug && String(cp?.status || '').toLowerCase() === 'published');
 
-          const stripGenericRates = (s: unknown): string =>
-            String(s || '')
+          const stripGenericRates = (s: unknown): string => {
+            const str = String(s || '');
+            if (!str) return '';
+            if (!str.includes('₹') && !/\b(?:rs\.?|inr)\b/i.test(str)) return str.trim();
+            return str
               .replace(/\s*transparent\s+pricing\s+from\s+(?:rs\.?|inr|₹)\s*[\d,]+\s*(?:land[-\s]*only)?/gi, ' custom quotes on request')
               .replace(/\s*[–—-]\s*from\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\s*(?:\/|\s*per\s*)person)?\+?/gi, '')
               .replace(/\s*(?:starting\s+(?:around|from|at)|beginning\s+(?:around|from|at)|packages?\s+start\s+at|start(?:s|ing)?\s+at|from)\s+(?:rs\.?|inr|₹)\s*[\d,]+(?:\+?\s*(?:(?:\/|\s*per\s*)person)?(?:\s*\(?\s*land[-\s]*only\s*\)?)?)?/gi, '')
@@ -305,6 +447,7 @@ export default {
               .replace(/\s+([.,;!?])/g, '$1')
               .replace(/\.{2,}/g, '.')
               .trim();
+          };
           const isRateQuestion = (q: unknown): boolean => /starting\s+(cost|price)|how\s+much\s+does/i.test(String(q || ''));
 
           const lines: string[] = [
@@ -389,9 +532,20 @@ export default {
             `- [Full AI Context (llms-full.txt)](${baseUrl}/llms-full.txt): Complete list of live destinations, packages, travel guides, and city departure pages`,
             `- [XML Sitemap](${baseUrl}/sitemap.xml): Search engine sitemap of all published URLs`, ''
           );
-          return new Response(request.method === 'HEAD' ? null : lines.join('\n'), {
+          const llmsText = lines.join('\n');
+          const llmsHeaders = {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': full
+              ? 'public, max-age=600, s-maxage=7200, stale-while-revalidate=86400'
+              : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+            'X-HH-Cache': 'MISS',
+          };
+          if (cache && ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(cache.put(llmsCacheKey, new Response(llmsText, { status: 200, headers: llmsHeaders })));
+          }
+          return new Response(request.method === 'HEAD' ? null : llmsText, {
             status: 200,
-            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+            headers: llmsHeaders,
           });
         }
 
@@ -483,19 +637,34 @@ export default {
         // Machine-readable XML sitemap for Google Search Console and other crawlers.
         // Keep /info/sitemap as the human-facing visual sitemap; /sitemap.xml is the actual XML sitemap.
         if (seoCleanPath === '/sitemap.xml' && isReadMethod) {
+          const cache = getEdgeCache();
+          const sitemapCacheKey = new Request('https://holidayshunt.com/sitemap.xml', { method: 'GET' });
+          if (cache && !url.searchParams.has('_nocache')) {
+            const hit = await cache.match(sitemapCacheKey);
+            if (hit) {
+              return new Response(request.method === 'HEAD' ? null : hit.body, {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/xml; charset=UTF-8',
+                  'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+                  'X-Content-Type-Options': 'nosniff',
+                  'X-HH-Cache': 'HIT',
+                },
+              });
+            }
+          }
           const esc = (value: unknown) => String(value ?? '')
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
           const byId = await loadSeoRegistries().catch(() => new Map<string, any>());
 
+          const today = new Date().toISOString().slice(0, 10);
           const urls = new Map<string, string>();
           const add = (path: string, changefreq: string, priority: string, lastmod?: string) => {
             if (!path.startsWith('/')) return;
             const loc = `https://holidayshunt.com${path}`;
-            urls.set(loc, `    <url>\n      <loc>${esc(loc)}</loc>\n      <lastmod>${esc(lastmod || new Date().toISOString().slice(0, 10))}</lastmod>\n      <changefreq>${changefreq}</changefreq>\n      <priority>${priority}</priority>\n    </url>`);
+            urls.set(loc, `    <url>\n      <loc>${esc(loc)}</loc>\n      <lastmod>${esc(lastmod || today)}</lastmod>\n      <changefreq>${changefreq}</changefreq>\n      <priority>${priority}</priority>\n    </url>`);
           };
-
-          const today = new Date().toISOString().slice(0, 10);
           const core = [
             ['/', 'daily', '1.0'], ['/tours', 'daily', '0.9'], ['/destinations', 'weekly', '0.8'],
             ['/guide', 'weekly', '0.8'], ['/travel-blog', 'weekly', '0.8'],
@@ -549,13 +718,18 @@ export default {
             ...Array.from(urls.values()),
             '</urlset>'
           ].join('\n');
+          const sitemapHeaders = {
+            'Content-Type': 'application/xml; charset=UTF-8',
+            'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
+            'X-Content-Type-Options': 'nosniff',
+            'X-HH-Cache': 'MISS',
+          };
+          if (cache && ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(cache.put(sitemapCacheKey, new Response(body, { status: 200, headers: sitemapHeaders })));
+          }
           return new Response(request.method === 'HEAD' ? null : body, {
             status: 200,
-            headers: {
-              'Content-Type': 'application/xml; charset=UTF-8',
-              'Cache-Control': 'no-store',
-              'X-Content-Type-Options': 'nosniff'
-            }
+            headers: sitemapHeaders,
           });
         }
 
@@ -804,9 +978,12 @@ export default {
 
             if (!parts[0]) {
               const type = text(url.searchParams.get('type'), 80);
+              // Exclude registry-city-pages-chunk-* rows from list queries: the client reads the tiny manifest
+              // (registry-city-pages-v1) and fetches /api/city-pages when chunked. Pulling 40+ chunks here burned
+              // 150-400ms CPU per visitor and blew Cloudflare's 10ms Free-plan CPU limit.
               const q = type
-                ? await env.DB.prepare('SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE status=? AND content_type=? ORDER BY updated_at DESC LIMIT 200').bind('published', type).all()
-                : await env.DB.prepare('SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE status=? ORDER BY updated_at DESC LIMIT 200').bind('published').all();
+                ? await env.DB.prepare("SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE status=? AND content_type=? AND id NOT LIKE 'registry-city-pages-chunk-%' ORDER BY updated_at DESC LIMIT 200").bind('published', type).all()
+                : await env.DB.prepare("SELECT id,content_type,title,slug,subtitle,summary,body,structured_content,seo_title,seo_description,seo_keywords,status,media,created_at,updated_at FROM contents WHERE status=? AND id NOT LIKE 'registry-city-pages-chunk-%' ORDER BY updated_at DESC LIMIT 200").bind('published').all();
               rows = q.results || [];
             } else {
               const key = text(parts[1] || parts[0], 300);
@@ -829,6 +1006,7 @@ export default {
             if (request.method === 'DELETE') {
               const id = text(pathname.split('/').pop(), 100);
               await env.DB.prepare('DELETE FROM contents WHERE id=?').bind(id).run();
+              purgeSeoEdgeCaches();
               return json({ success: true }, 200, privateHeaders(env, request));
             }
             const b = await request.json().catch(() => ({}));
@@ -1385,6 +1563,7 @@ export default {
               now,
               now
             ).run();
+            if (id.startsWith('registry-')) purgeSeoEdgeCaches();
             return json({ success: true, id, slug }, 200, privateHeaders(env, request));
           }
         }
@@ -1635,16 +1814,51 @@ ${command}`;
 
       if (!env.DB) return null;
 
+      // Skip heavy D1 SEO lookups for homepage, top-level listing pages, info pages, and file probes
+      if (
+        normPath === '/' ||
+        normPath === '/tours' ||
+        normPath === '/destinations' ||
+        normPath === '/guide' ||
+        normPath === '/guides' ||
+        normPath === '/travel-blog' ||
+        normPath === '/blog' ||
+        normPath === '/reviews' ||
+        normPath === '/cms' ||
+        normPath === '/admin' ||
+        normPath.startsWith('/info/') ||
+        normPath.startsWith('/cms/') ||
+        normPath.startsWith('/admin/') ||
+        /\.[a-z0-9]{2,6}$/i.test(normPath)
+      ) {
+        return null;
+      }
+
       const origin = reqUrl.origin.startsWith('http') ? reqUrl.origin : 'https://holidayshunt.com';
-      const registryIds = [
-        'registry-packages',
-        'registry-deleted-packages',
-        'registry-destinations',
-        'registry-guides-v2',
-        'registry-blog-posts-v2',
-        'registry-custom-pages-v2',
-        'registry-city-pages-v1',
-      ];
+      const isPrefixedRoute =
+        normPath.startsWith('/tours/') ||
+        normPath.includes('/package/') ||
+        normPath.startsWith('/destination/') ||
+        normPath.startsWith('/destinations/') ||
+        normPath.startsWith('/holidays/') ||
+        normPath.startsWith('/guides/') ||
+        normPath.startsWith('/guide/') ||
+        normPath.startsWith('/travel-blog/') ||
+        normPath.startsWith('/blog/') ||
+        normPath.startsWith('/page/');
+
+      // Only load registry-city-pages-v1 when the URL is actually a root city-page candidate!
+      // Loading all 40+ chunks on every /tours/, /destinations/, or /info/ request caused Cloudflare CPU limits.
+      const registryIds = isPrefixedRoute
+        ? [
+            'registry-packages',
+            'registry-deleted-packages',
+            'registry-destinations',
+            'registry-guides-v2',
+            'registry-blog-posts-v2',
+            'registry-custom-pages-v2',
+          ]
+        : ['registry-city-pages-v1'];
       const placeholders = registryIds.map(() => '?').join(',');
       const rows = (
         await env.DB.prepare(
@@ -1672,35 +1886,59 @@ ${command}`;
       const packages = (Array.isArray(byId.get('registry-packages')) ? byId.get('registry-packages') : []).filter(
         (p: any) => p && p.id && !deletedIds.has(String(p.id).trim().toLowerCase())
       );
-      const destinations = getDestinationMap(byId.get('registry-destinations'));
+      const destinations = isPrefixedRoute ? getDestinationMap(byId.get('registry-destinations')) : {};
       const guides = Array.isArray(byId.get('registry-guides-v2')) ? byId.get('registry-guides-v2') : [];
       const blogPosts = Array.isArray(byId.get('registry-blog-posts-v2')) ? byId.get('registry-blog-posts-v2') : [];
       const customPages = Array.isArray(byId.get('registry-custom-pages-v2')) ? byId.get('registry-custom-pages-v2') : [];
-      const rawCityRegistry = byId.get('registry-city-pages-v1');
       let cityPages: any[] = [];
-      if (Array.isArray(rawCityRegistry)) {
-        cityPages = rawCityRegistry;
-      } else if (rawCityRegistry && typeof rawCityRegistry === 'object' && rawCityRegistry.__hhChunked === true) {
-        const prefix = String(rawCityRegistry.chunkPrefix || 'registry-city-pages-chunk-');
-        const chunkCount = Math.max(0, Math.min(500, Number(rawCityRegistry.chunkCount || 0)));
-        const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
-        for (let start = 0; start < chunkIds.length; start += 40) {
-          const slice = chunkIds.slice(start, start + 40);
-          const ph = slice.map(() => '?').join(',');
-          const chunkRows = (
-            await env.DB.prepare(
-              `SELECT id, structured_content FROM contents WHERE status=? AND id IN (${ph})`
-            )
-              .bind('published', ...slice)
-              .all()
-          ).results || [];
-          for (const cr of chunkRows) {
-            try {
-              const st = cr.structured_content ? JSON.parse(String(cr.structured_content)) : {};
-              const val = st?.value ?? st;
-              const arr = typeof val === 'string' ? JSON.parse(val) : val;
-              if (Array.isArray(arr)) cityPages.push(...arr);
-            } catch {}
+      if (!isPrefixedRoute) {
+        const cleanRootForScan = decodeURIComponent(normPath.replace(/^\/+|\/+$/g, ''));
+        const citySegForScan = cleanRootForScan.startsWith('tours-from/')
+          ? cleanRootForScan.slice('tours-from/'.length).replace(/\/+/g, '-tour-packages-from-')
+          : cleanRootForScan.startsWith('city/')
+            ? cleanRootForScan.slice('city/'.length)
+            : cleanRootForScan;
+        const needleA = citySegForScan.toLowerCase();
+        const needleB = cleanRootForScan.toLowerCase();
+        const rawCityRegistry = byId.get('registry-city-pages-v1');
+        if (Array.isArray(rawCityRegistry)) {
+          cityPages = rawCityRegistry;
+        } else if (rawCityRegistry && typeof rawCityRegistry === 'object' && rawCityRegistry.__hhChunked === true) {
+          const prefix = String(rawCityRegistry.chunkPrefix || 'registry-city-pages-chunk-');
+          const chunkCount = Math.max(0, Math.min(500, Number(rawCityRegistry.chunkCount || 0)));
+          const chunkIds = Array.from({ length: chunkCount }, (_, i) => `${prefix}${i}`);
+          // Fast string pre-filter: only JSON.parse the single chunk containing the requested slug!
+          for (let start = 0; start < chunkIds.length && cityPages.length === 0; start += 40) {
+            const slice = chunkIds.slice(start, start + 40);
+            const ph = slice.map(() => '?').join(',');
+            const chunkRows = (
+              await env.DB.prepare(
+                `SELECT id, structured_content FROM contents WHERE status=? AND id IN (${ph})`
+              )
+                .bind('published', ...slice)
+                .all()
+            ).results || [];
+            for (const cr of chunkRows) {
+              const rawText = String(cr.structured_content || '');
+              const rawLower = rawText.toLowerCase();
+              if (!rawLower.includes(needleA) && !rawLower.includes(needleB)) continue;
+              try {
+                const st = JSON.parse(rawText);
+                const val = st?.value ?? st;
+                const arr = typeof val === 'string' ? JSON.parse(val) : val;
+                if (Array.isArray(arr)) {
+                  const found = arr.find(
+                    (cp: any) =>
+                      cp?.status === 'published' &&
+                      (String(cp?.slug || '').toLowerCase() === needleA || String(cp?.slug || '').toLowerCase() === needleB)
+                  );
+                  if (found) {
+                    cityPages = [found];
+                    break;
+                  }
+                }
+              } catch {}
+            }
           }
         }
       }

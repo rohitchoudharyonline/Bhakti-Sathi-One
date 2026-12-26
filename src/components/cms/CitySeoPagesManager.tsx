@@ -25,7 +25,9 @@ import { syncCityPagesToServer } from '../../services/contentSyncService';
 import { CityLandingPage } from '../../types/cms';
 import { DestinationMeta } from '../../data/destinationsData';
 import {
+  ALL_INDIAN_STATES,
   INDIAN_CITIES_ONLY,
+  INDIAN_LOCALITIES_ONLY,
   INDIAN_MAJOR_CITIES,
   KOLKATA_LOCAL_AREAS,
   IndianMajorCity,
@@ -40,6 +42,7 @@ import {
   generateUniqueSeoSnippetForCity,
   generateUniqueTourSeoSnippetForCity,
   isRateFaqQuestion,
+  normalizeIndianStateName,
   slugifyCitySegment,
   stripRatesFromText,
   textContainsRate,
@@ -54,6 +57,7 @@ type CityFilterRegion =
   | 'all'
   | 'metros'
   | 'cities-only'
+  | 'localities-only'
   | 'kolkata-areas'
   | 'North'
   | 'East'
@@ -345,10 +349,12 @@ export const CitySeoPagesManager: React.FC = () => {
   );
 
   const [cityRegionFilter, setCityRegionFilter] = useState<CityFilterRegion>('all');
+  const [cityStateFilter, setCityStateFilter] = useState<string>('all');
+  const [cityParentFilter, setCityParentFilter] = useState<string>('all');
+  const [cityCreationFilter, setCityCreationFilter] = useState<'all' | 'missing' | 'created'>('all');
+  const [cityPickerVisibleCount, setCityPickerVisibleCount] = useState<number>(120);
   const [citySearch, setCitySearch] = useState('');
-  const [selectedCitySlugs, setSelectedCitySlugs] = useState<string[]>(() =>
-    INDIAN_CITIES_ONLY.map((c) => c.slug)
-  );
+  const [selectedCitySlugs, setSelectedCitySlugs] = useState<string[]>([]);
 
   // Add custom city inline form
   const [showCustomCityForm, setShowCustomCityForm] = useState(false);
@@ -374,6 +380,8 @@ export const CitySeoPagesManager: React.FC = () => {
   const [manageSearch, setManageSearch] = useState('');
   const [manageDestFilter, setManageDestFilter] = useState<string>('all');
   const [manageTourFilter, setManageTourFilter] = useState<string>('all');
+  const [manageStateFilter, setManageStateFilter] = useState<string>('all');
+  const [manageScopeFilter, setManageScopeFilter] = useState<string>('all');
   const [manageStatusFilter, setManageStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [managePage, setManagePage] = useState<number>(1);
   const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
@@ -418,32 +426,163 @@ export const CitySeoPagesManager: React.FC = () => {
     }
   };
 
+  // Reset picker pagination whenever any filter changes
+  useEffect(() => {
+    setCityPickerVisibleCount(120);
+  }, [cityRegionFilter, cityStateFilter, cityParentFilter, cityCreationFilter, citySearch]);
+
+  // Build canonical group keys that match TourContext.upsertCityPagesBulk so duplicate detection is 100% accurate
+  const existingPageKeysByCity = useMemo(() => {
+    const normalizeDestKey = (val?: string) => {
+      const raw = slugifyCitySegment(val || '');
+      if (!raw) return 'city-hub';
+      if (raw.includes('kashmir')) return 'jammu-kashmir';
+      if (raw.includes('himachal')) return 'himachal-pradesh';
+      return raw;
+    };
+    const map = new Map<string, Set<string>>();
+    for (const p of cityPages) {
+      const cityKey = slugifyCitySegment(p.citySlug || p.cityName);
+      if (!cityKey) continue;
+      let groupKey = 'city-hub';
+      if (p.pageType === 'tour-city' && (p.tourSlug || p.tourId || p.tourTitle)) {
+        groupKey = `tour::${slugifyCitySegment(p.tourSlug || p.tourId || p.tourTitle)}`;
+      } else if (p.pageType !== 'city-hub' && (p.destinationSlug || p.destinationName)) {
+        groupKey = normalizeDestKey(p.destinationSlug || p.destinationName);
+      }
+      let set = map.get(groupKey);
+      if (!set) {
+        set = new Set<string>();
+        map.set(groupKey, set);
+      }
+      set.add(cityKey);
+    }
+    return map;
+  }, [cityPages]);
+
+  const activeTargetGroupKeys = useMemo(() => {
+    const normalizeDestKey = (val?: string) => {
+      const raw = slugifyCitySegment(val || '');
+      if (!raw) return 'city-hub';
+      if (raw.includes('kashmir')) return 'jammu-kashmir';
+      if (raw.includes('himachal')) return 'himachal-pradesh';
+      return raw;
+    };
+    const keys: string[] = [];
+    if (generatorMode === 'tour-city') {
+      const tours = publishedPackages.filter((p) => selectedTourIds.includes(p.id));
+      for (const tour of tours) {
+        const ov = tourKeywordOverrides[tour.id];
+        const prefix = slugifyCitySegment(ov?.slugPrefix || tour.slug || tour.id || tour.title);
+        if (prefix) keys.push(`tour::${prefix}`);
+        const origSlug = slugifyCitySegment(tour.slug || tour.id || tour.title);
+        if (origSlug && origSlug !== prefix) keys.push(`tour::${origSlug}`);
+      }
+    } else {
+      if (generatorMode === 'destination-city' || generatorMode === 'both') {
+        for (const dSlug of selectedDestSlugs) {
+          keys.push(normalizeDestKey(dSlug));
+        }
+      }
+      if (generatorMode === 'city-hub' || generatorMode === 'both') {
+        keys.push('city-hub');
+      }
+    }
+    return Array.from(new Set(keys));
+  }, [generatorMode, selectedDestSlugs, selectedTourIds, publishedPackages, tourKeywordOverrides]);
+
+  const isCityFullyCreated = (citySlug: string): boolean => {
+    if (activeTargetGroupKeys.length === 0) return false;
+    const norm = slugifyCitySegment(citySlug);
+    return activeTargetGroupKeys.every((gk) => existingPageKeysByCity.get(gk)?.has(norm));
+  };
+
+  const statePickerOptions = useMemo(() => {
+    const stats = new Map<string, { state: string; total: number; cities: number; areas: number; created: number }>();
+    for (const c of allCities) {
+      const s = normalizeIndianStateName(c.state);
+      const cur = stats.get(s) || { state: s, total: 0, cities: 0, areas: 0, created: 0 };
+      cur.total += 1;
+      if (c.isLocality) cur.areas += 1;
+      else cur.cities += 1;
+      if (isCityFullyCreated(c.slug)) cur.created += 1;
+      stats.set(s, cur);
+    }
+    return Array.from(stats.values()).sort((a, b) => a.state.localeCompare(b.state));
+  }, [allCities, activeTargetGroupKeys, existingPageKeysByCity]);
+
+  const availableParentCityOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of allCities) {
+      if (!c.isLocality || !c.parentCity) continue;
+      if (cityStateFilter !== 'all' && normalizeIndianStateName(c.state) !== cityStateFilter) continue;
+      counts.set(c.parentCity, (counts.get(c.parentCity) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [allCities, cityStateFilter]);
+
+  const allLocalitiesCount = useMemo(
+    () => allCities.filter((c) => Boolean(c.isLocality)).length,
+    [allCities]
+  );
+
   const filteredCityPicker = useMemo(() => {
+    const q = citySearch.trim().toLowerCase();
     return allCities.filter((c) => {
       if (cityRegionFilter === 'metros' && c.tier !== 'metro') return false;
       if (cityRegionFilter === 'cities-only' && c.isLocality) return false;
-      if (cityRegionFilter === 'kolkata-areas' && !c.isLocality) return false;
+      if (cityRegionFilter === 'localities-only' && !c.isLocality) return false;
+      if (cityRegionFilter === 'kolkata-areas' && !(c.isLocality && c.parentCity === 'Kolkata')) return false;
       if (
         cityRegionFilter !== 'all' &&
         cityRegionFilter !== 'metros' &&
         cityRegionFilter !== 'cities-only' &&
+        cityRegionFilter !== 'localities-only' &&
         cityRegionFilter !== 'kolkata-areas' &&
         c.region !== cityRegionFilter
       ) {
         return false;
       }
-      if (citySearch.trim()) {
-        const q = citySearch.toLowerCase();
+      if (cityStateFilter !== 'all' && normalizeIndianStateName(c.state) !== cityStateFilter) return false;
+      if (cityParentFilter !== 'all' && (!c.isLocality || c.parentCity !== cityParentFilter)) return false;
+      if (cityCreationFilter !== 'all') {
+        const created = isCityFullyCreated(c.slug);
+        if (cityCreationFilter === 'missing' && created) return false;
+        if (cityCreationFilter === 'created' && !created) return false;
+      }
+      if (q) {
         return (
           c.name.toLowerCase().includes(q) ||
           c.state.toLowerCase().includes(q) ||
+          (c.parentCity || '').toLowerCase().includes(q) ||
           c.airportCode.toLowerCase().includes(q) ||
           c.railwayStations.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [allCities, cityRegionFilter, citySearch]);
+  }, [
+    allCities,
+    cityRegionFilter,
+    cityStateFilter,
+    cityParentFilter,
+    cityCreationFilter,
+    citySearch,
+    activeTargetGroupKeys,
+    existingPageKeysByCity,
+  ]);
+
+  const filteredNewCitySlugs = useMemo(
+    () => filteredCityPicker.filter((c) => !isCityFullyCreated(c.slug)).map((c) => c.slug),
+    [filteredCityPicker, activeTargetGroupKeys, existingPageKeysByCity]
+  );
+
+  const visibleCityPicker = useMemo(
+    () => filteredCityPicker.slice(0, cityPickerVisibleCount),
+    [filteredCityPicker, cityPickerVisibleCount]
+  );
 
   const filteredToursPicker = useMemo(() => {
     if (!tourSearch.trim()) return publishedPackages;
@@ -493,6 +632,15 @@ export const CitySeoPagesManager: React.FC = () => {
   const handleSelectFilteredCities = () => {
     const filteredSlugs = filteredCityPicker.map((c) => c.slug);
     setSelectedCitySlugs((prev) => Array.from(new Set([...prev, ...filteredSlugs])));
+  };
+
+  const handleSelectNewFilteredCities = () => {
+    setSelectedCitySlugs((prev) => Array.from(new Set([...prev, ...filteredNewCitySlugs])));
+    showToast(
+      filteredNewCitySlugs.length > 0
+        ? `Selected ${filteredNewCitySlugs.length} new locations (skipped already-created duplicates).`
+        : 'All filtered locations already have pages created for this selection.'
+    );
   };
 
   const handleClearFilteredCities = () => {
@@ -798,6 +946,30 @@ export const CitySeoPagesManager: React.FC = () => {
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [cityPages, packages]);
 
+  const manageStateOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of cityPages) {
+      const st = normalizeIndianStateName(p.cityState || '');
+      if (!st) continue;
+      counts.set(st, (counts.get(st) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([state, count]) => ({ state, count }));
+  }, [cityPages]);
+
+  const manageParentCityOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of cityPages) {
+      if (!p.isLocality || !p.parentCity) continue;
+      if (manageStateFilter !== 'all' && normalizeIndianStateName(p.cityState || '') !== manageStateFilter) continue;
+      counts.set(p.parentCity, (counts.get(p.parentCity) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [cityPages, manageStateFilter]);
+
   const filteredPages = useMemo(() => {
     return cityPages.filter((p) => {
       if (manageStatusFilter !== 'all' && p.status !== manageStatusFilter) return false;
@@ -815,12 +987,23 @@ export const CitySeoPagesManager: React.FC = () => {
         const tourKey = p.tourId || p.tourSlug || p.tourTitle || '';
         if (p.pageType !== 'tour-city' || tourKey !== manageTourFilter) return false;
       }
+      if (manageStateFilter !== 'all' && normalizeIndianStateName(p.cityState || '') !== manageStateFilter) {
+        return false;
+      }
+      if (manageScopeFilter === 'cities-only' && p.isLocality) return false;
+      if (manageScopeFilter === 'localities-only' && !p.isLocality) return false;
+      if (manageScopeFilter.startsWith('parent:')) {
+        const targetParent = manageScopeFilter.slice('parent:'.length);
+        if (!p.isLocality || p.parentCity !== targetParent) return false;
+      }
       if (manageSearch.trim()) {
         const q = manageSearch.toLowerCase();
         return (
           p.title.toLowerCase().includes(q) ||
           p.slug.toLowerCase().includes(q) ||
           p.cityName.toLowerCase().includes(q) ||
+          (p.cityState || '').toLowerCase().includes(q) ||
+          (p.parentCity || '').toLowerCase().includes(q) ||
           (p.tourTitle || '').toLowerCase().includes(q) ||
           (p.destinationName || '').toLowerCase().includes(q) ||
           (p.seo?.focusKeyword || '').toLowerCase().includes(q)
@@ -828,7 +1011,15 @@ export const CitySeoPagesManager: React.FC = () => {
       }
       return true;
     });
-  }, [cityPages, manageStatusFilter, manageDestFilter, manageTourFilter, manageSearch]);
+  }, [
+    cityPages,
+    manageStatusFilter,
+    manageDestFilter,
+    manageTourFilter,
+    manageStateFilter,
+    manageScopeFilter,
+    manageSearch,
+  ]);
 
   const totalManagePages = Math.max(1, Math.ceil(filteredPages.length / MANAGE_PAGE_SIZE));
   const safeManagePage = Math.min(managePage, totalManagePages);
@@ -1377,7 +1568,7 @@ export const CitySeoPagesManager: React.FC = () => {
               Bulk City Landing Pages &amp; City SEO Studio
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 max-w-2xl">
-              Target {INDIAN_CITIES_ONLY.length}+ Indian cities &amp; {KOLKATA_LOCAL_AREAS.length}+ Kolkata local areas by destination or specific tour package with unique anti-duplicate SEO, AI-ready FAQs, /llms.txt, and real-time IndexNow pinging.
+              Target {INDIAN_CITIES_ONLY.length.toLocaleString('en-IN')}+ Indian cities &amp; towns and {INDIAN_LOCALITIES_ONLY.length.toLocaleString('en-IN')}+ metro local areas across all {ALL_INDIAN_STATES.length} States &amp; UTs — with strict duplicate protection, unique anti-duplicate SEO, /llms.txt, and IndexNow pinging.
             </p>
           </div>
 
@@ -1856,43 +2047,27 @@ export const CitySeoPagesManager: React.FC = () => {
               </div>
             )}
 
-            {/* Step 3: Multi-Select Major Indian Cities */}
-            <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3">
+            {/* Step 3: Multi-Select Indian States, Cities, Towns & Local Areas */}
+            <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-black text-stone-900">
-                    {generatorMode === 'city-hub' ? '2.' : '3.'} Select Indian Departure Cities (
+                    {generatorMode === 'city-hub' ? '2.' : '3.'} Select States, Cities, Towns &amp; Areas (
                     <span className="tabular-nums">{selectedCitySlugs.length}</span> selected)
                   </h3>
                   <p className="text-[11px] text-stone-500">
-                    Each city comes preloaded with its Airport IATA code, major railway terminals &amp; highway corridor
+                    All {ALL_INDIAN_STATES.length} States &amp; UTs · {INDIAN_CITIES_ONLY.length.toLocaleString('en-IN')} cities/towns · {allLocalitiesCount.toLocaleString('en-IN')} metro local areas (zero duplicates)
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setSelectedCitySlugs(INDIAN_CITIES_ONLY.map((c) => c.slug))}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-[11px] font-bold cursor-pointer"
+                    onClick={handleSelectNewFilteredCities}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black cursor-pointer"
+                    title="Select only filtered locations that do not already have a page created"
                   >
-                    All India Cities ({INDIAN_CITIES_ONLY.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCityRegionFilter('kolkata-areas');
-                      setSelectedCitySlugs(KOLKATA_LOCAL_AREAS.map((c) => c.slug));
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    Kolkata Areas ({KOLKATA_LOCAL_AREAS.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCitySlugs(allCities.map((c) => c.slug))}
-                    className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-black text-white text-[11px] font-bold cursor-pointer"
-                  >
-                    All ({allCities.length})
+                    + New Only ({filteredNewCitySlugs.length})
                   </button>
                   <button
                     type="button"
@@ -1907,6 +2082,25 @@ export const CitySeoPagesManager: React.FC = () => {
                     className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold cursor-pointer"
                   >
                     − Filtered
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCityStateFilter('West Bengal');
+                      setCityParentFilter('Kolkata');
+                      setCityRegionFilter('kolkata-areas');
+                      setSelectedCitySlugs(KOLKATA_LOCAL_AREAS.map((c) => c.slug));
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Kolkata Areas ({KOLKATA_LOCAL_AREAS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCitySlugs(INDIAN_CITIES_ONLY.map((c) => c.slug))}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#9b0000] hover:bg-[#7D0000] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    All Cities ({INDIAN_CITIES_ONLY.length})
                   </button>
                   <button
                     type="button"
@@ -1972,11 +2166,80 @@ export const CitySeoPagesManager: React.FC = () => {
                 </form>
               )}
 
-              {/* City Region Filters & Search */}
+              {/* State / UT, Metro Areas & Duplicate-Status Filter Dropdowns */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-1">
+                    Filter by State / UT ({ALL_INDIAN_STATES.length})
+                  </label>
+                  <select
+                    value={cityStateFilter}
+                    onChange={(e) => {
+                      setCityStateFilter(e.target.value);
+                      setCityParentFilter('all');
+                    }}
+                    aria-label="Filter locations by State or Union Territory"
+                    className="w-full px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                  >
+                    <option value="all">All 36 States &amp; UTs ({allCities.length.toLocaleString('en-IN')})</option>
+                    {statePickerOptions.map((opt) => (
+                      <option key={opt.state} value={opt.state}>
+                        {opt.state} — {opt.total} ({opt.created} created)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-1">
+                    Metro Local Areas (City Wise)
+                  </label>
+                  <select
+                    value={cityParentFilter}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCityParentFilter(val);
+                      if (val !== 'all') {
+                        setCityRegionFilter('localities-only');
+                      } else if (cityRegionFilter === 'localities-only' || cityRegionFilter === 'kolkata-areas') {
+                        setCityRegionFilter('all');
+                      }
+                    }}
+                    aria-label="Filter metro local areas by parent city"
+                    className="w-full px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                  >
+                    <option value="all">All Cities &amp; Local Areas</option>
+                    {availableParentCityOptions.map((opt) => (
+                      <option key={opt.name} value={opt.name}>
+                        {opt.name} Areas ({opt.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-1">
+                    Duplicate / Creation Status
+                  </label>
+                  <select
+                    value={cityCreationFilter}
+                    onChange={(e) => setCityCreationFilter(e.target.value as 'all' | 'missing' | 'created')}
+                    aria-label="Filter locations by creation status"
+                    className="w-full px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
+                  >
+                    <option value="all">Show All (Created + New)</option>
+                    <option value="missing">Not Created Yet (Hide Duplicates)</option>
+                    <option value="created">Already Created Only</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Scope & Region Filter Tabs */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
-                  { id: 'all', label: `All (${allCities.length})` },
-                  { id: 'cities-only', label: `Cities Only (${INDIAN_CITIES_ONLY.length})` },
+                  { id: 'all', label: `All (${allCities.length.toLocaleString('en-IN')})` },
+                  { id: 'cities-only', label: `Cities & Towns (${INDIAN_CITIES_ONLY.length.toLocaleString('en-IN')})` },
+                  { id: 'localities-only', label: `Local Areas (${allLocalitiesCount.toLocaleString('en-IN')})` },
                   { id: 'kolkata-areas', label: `Kolkata Areas (${KOLKATA_LOCAL_AREAS.length})` },
                   { id: 'metros', label: 'Top 10 Metros' },
                   { id: 'North', label: 'North' },
@@ -1989,7 +2252,14 @@ export const CitySeoPagesManager: React.FC = () => {
                   <button
                     key={rf.id}
                     type="button"
-                    onClick={() => setCityRegionFilter(rf.id as CityFilterRegion)}
+                    onClick={() => {
+                      setCityRegionFilter(rf.id as CityFilterRegion);
+                      if (rf.id === 'kolkata-areas') {
+                        setCityParentFilter('Kolkata');
+                      } else if (rf.id !== 'localities-only') {
+                        setCityParentFilter('all');
+                      }
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                       cityRegionFilter === rf.id
                         ? rf.id === 'kolkata-areas'
@@ -2009,20 +2279,35 @@ export const CitySeoPagesManager: React.FC = () => {
                   type="text"
                   value={citySearch}
                   onChange={(e) => setCitySearch(e.target.value)}
-                  placeholder="Search Indian cities or Kolkata areas (e.g. Park Street, Rajdanga, Ruby, Salt Lake, Avastika)..."
+                  placeholder="Search any state, city, town or local area (e.g. Assam, Siliguri, Bandra, Whitefield, Dwarka, Park Street)..."
                   className="w-full pl-8 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
-                {filteredCityPicker.map((city) => {
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+                <span className="font-bold tabular-nums">
+                  Showing {visibleCityPicker.length} of {filteredCityPicker.length.toLocaleString('en-IN')} matching locations
+                  {cityStateFilter !== 'all' ? ` in ${cityStateFilter}` : ''}
+                </span>
+                {filteredNewCitySlugs.length < filteredCityPicker.length && (
+                  <span className="font-bold text-emerald-700 tabular-nums">
+                    {filteredCityPicker.length - filteredNewCitySlugs.length} already created · {filteredNewCitySlugs.length} new available
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-1">
+                {visibleCityPicker.map((city) => {
                   const checked = selectedCitySlugs.includes(city.slug);
+                  const created = isCityFullyCreated(city.slug);
                   return (
                     <label
                       key={city.slug}
                       className={`p-2.5 rounded-xl border cursor-pointer transition flex items-start gap-2 ${
                         checked
                           ? 'border-[#9b0000] bg-[#FDF2F2]/70'
+                          : created
+                          ? 'border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50'
                           : 'border-stone-200 bg-white hover:bg-stone-50'
                       }`}
                     >
@@ -2030,20 +2315,45 @@ export const CitySeoPagesManager: React.FC = () => {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleCity(city.slug)}
-                        className="w-3.5 h-3.5 mt-0.5 accent-[#9b0000] cursor-pointer"
+                        className="w-3.5 h-3.5 mt-0.5 accent-[#9b0000] cursor-pointer shrink-0"
                       />
-                      <div className="min-w-0">
-                        <span className="text-xs font-black text-stone-900 block truncate">
-                          {city.name}
-                        </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-1">
+                          <span className="text-xs font-black text-stone-900 block truncate">
+                            {city.name}
+                          </span>
+                          {created && (
+                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 shrink-0">
+                              Created
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-stone-500 block truncate">
-                          {city.isLocality ? 'Kolkata Area' : city.airportCode} · {city.state}
+                          {city.isLocality ? `${city.parentCity || 'Local'} Area` : city.airportCode} · {normalizeIndianStateName(city.state)}
                         </span>
                       </div>
                     </label>
                   );
                 })}
               </div>
+
+              {filteredCityPicker.length > cityPickerVisibleCount && (
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setCityPickerVisibleCount((prev) => prev + 120)}
+                    className="px-4 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-black cursor-pointer"
+                  >
+                    Show More (+{Math.min(120, filteredCityPicker.length - cityPickerVisibleCount)} of {(filteredCityPicker.length - cityPickerVisibleCount).toLocaleString('en-IN')} remaining)
+                  </button>
+                </div>
+              )}
+
+              {filteredCityPicker.length === 0 && (
+                <div className="p-6 text-center text-xs text-stone-500 bg-stone-50 rounded-xl border border-stone-200">
+                  No locations match these filters. Try resetting State, Metro Area, or Duplicate Status.
+                </div>
+              )}
             </div>
           </div>
 
@@ -2300,8 +2610,8 @@ export const CitySeoPagesManager: React.FC = () => {
 
           {/* Filter Bar */}
           <div className="bg-white border border-stone-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              <div className="relative sm:col-span-2 lg:col-span-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="relative">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -2310,10 +2620,47 @@ export const CitySeoPagesManager: React.FC = () => {
                     setManageSearch(e.target.value);
                     setManagePage(1);
                   }}
-                  placeholder="Search city, tour, slug..."
+                  placeholder="Search state, city, area, tour, slug..."
                   className="w-full pl-9 pr-3 py-2 text-xs bg-stone-50 border border-stone-200 rounded-xl outline-none focus:bg-white focus:border-[#9b0000]"
                 />
               </div>
+
+              <select
+                value={manageStateFilter}
+                onChange={(e) => {
+                  setManageStateFilter(e.target.value);
+                  setManageScopeFilter('all');
+                  setManagePage(1);
+                }}
+                aria-label="Filter pages by State or UT"
+                className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
+              >
+                <option value="all">All States &amp; UTs ({manageStateOptions.length})</option>
+                {manageStateOptions.map((opt) => (
+                  <option key={opt.state} value={opt.state}>
+                    {opt.state} ({opt.count})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={manageScopeFilter}
+                onChange={(e) => {
+                  setManageScopeFilter(e.target.value);
+                  setManagePage(1);
+                }}
+                aria-label="Filter pages by City or Local Area"
+                className="px-3 py-2 text-xs font-bold bg-stone-50 border border-stone-200 rounded-xl outline-none focus:border-[#9b0000]"
+              >
+                <option value="all">All Cities &amp; Local Areas</option>
+                <option value="cities-only">Cities &amp; Towns Only</option>
+                <option value="localities-only">All Metro Local Areas</option>
+                {manageParentCityOptions.map((opt) => (
+                  <option key={opt.name} value={`parent:${opt.name}`}>
+                    {opt.name} Areas ({opt.count})
+                  </option>
+                ))}
+              </select>
 
               <select
                 value={manageDestFilter}

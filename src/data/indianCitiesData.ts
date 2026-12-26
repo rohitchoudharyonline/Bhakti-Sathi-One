@@ -3,6 +3,7 @@ import { TourPackage } from '../types/tour';
 import { CityLandingPage } from '../types/cms';
 
 import { EXTRA_INDIAN_CITIES, KOLKATA_LOCAL_AREAS } from './kolkataLocalAreas';
+import { ALL_INDIA_EXTRA_LOCATIONS } from './allIndiaLocations';
 
 export { KOLKATA_LOCAL_AREAS };
 
@@ -378,30 +379,197 @@ const RAW_INDIAN_MAJOR_CITIES: IndianMajorCity[] = [
   { name: 'Silvassa', slug: 'silvassa', state: 'Dadra & Nagar Haveli and Daman & Diu', region: 'West', tier: 'major', airportName: 'Surat International Airport', airportCode: 'STV', railwayStations: 'Vapi (VAPI)', highwayCorridor: 'NH-48 Industrial Link' },
 ];
 
-// Guarantee zero duplicate city slugs in the registry across all Indian cities + Kolkata local areas
-export const INDIAN_CITIES_ONLY: IndianMajorCity[] = (() => {
-  const seen = new Set<string>();
-  const unique: IndianMajorCity[] = [];
-  for (const city of [...RAW_INDIAN_MAJOR_CITIES, ...EXTRA_INDIAN_CITIES]) {
-    const key = city.slug.toLowerCase().trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    unique.push(city);
-  }
-  return unique;
-})();
+// Canonical Indian city aliases so alternate spellings never duplicate existing cities in the same state
+const CITY_ALIAS_TO_CANONICAL: Record<string, string> = {
+  bangalore: 'bengaluru',
+  gurgaon: 'gurugram',
+  allahabad: 'prayagraj',
+  banaras: 'varanasi',
+  benares: 'varanasi',
+  kashi: 'varanasi',
+  baroda: 'vadodara',
+  cochin: 'kochi',
+  trivandrum: 'thiruvananthapuram',
+  calicut: 'kozhikode',
+  alleppey: 'alappuzha',
+  mysore: 'mysuru',
+  mangalore: 'mangaluru',
+  belgaum: 'belagavi',
+  hubli: 'hubballi',
+  gulbarga: 'kalaburagi',
+  shimoga: 'shivamogga',
+  bijapur: 'vijayapura',
+  bellary: 'ballari',
+  'chhatrapati-sambhajinagar': 'aurangabad',
+  ahilyanagar: 'ahmednagar',
+  dharashiv: 'osmanabad',
+  narmadapuram: 'hoshangabad',
+  pondicherry: 'puducherry',
+  vizag: 'visakhapatnam',
+  rajamahendravaram: 'rajahmundry',
+  bardhaman: 'burdwan',
+  barddhaman: 'burdwan',
+  midnapore: 'medinipur',
+  berhampore: 'baharampur',
+  kanthi: 'contai',
+  chuchura: 'chinsurah',
+  srirampur: 'serampore',
+  shrirampur: 'serampore',
+  siuri: 'suri',
+  ara: 'arrah',
+  chhapra: 'chapra',
+  baleswar: 'balasore',
+  brahmapur: 'berhampur',
+  panjim: 'panaji',
+  madgaon: 'margao',
+  tatanagar: 'jamshedpur',
+  daltonganj: 'medininagar',
+  bokaro: 'chas',
+  'bokaro-steel-city': 'chas',
+  kanniyakumari: 'kanyakumari',
+  udhagamandalam: 'ooty',
+  tanjore: 'thanjavur',
+  tuticorin: 'thoothukudi',
+  tiruchi: 'tiruchirappalli',
+  trichy: 'tiruchirappalli',
+  ropar: 'rupnagar',
+  alibaug: 'alibag',
+  badaun: 'budaun',
+  'mughal-sarai': 'mughalsarai',
+  'chandannagar': 'chandannagar',
+  'chandan-nagar': 'chandannagar',
+  'bhowanipore': 'bhawanipur',
+  'kidderpore': 'khidderpore',
+  'bolpur-santiniketan': 'bolpur-santiniketan',
+  'hazaribag': 'hazaribagh',
+  'hosapete': 'hospet',
+  'firozpur': 'ferozepur',
+  'ferozepur-city': 'ferozepur',
+  'durgapur-steel-city': 'durgapur',
+  'kalyani-town': 'kalyani',
+  'ambala-city': 'ambala',
+  'bhiwani-city': 'bhiwani',
+  'hapur-city': 'hapur',
+  'sambhal-city': 'sambhal',
+  'kasganj-city': 'kasganj',
+  'sri-ganganagar': 'sriganganagar',
+  'gaya-ji': 'gaya',
+  'new-chandigarh': 'new-chandigarh',
+  'along': 'aalo',
+  'geyzing': 'gyalshing',
+  'siaha': 'saiha',
+  'sohra': 'cherrapunji',
+  'swaraj-dweep': 'havelock-island',
+  'shaheed-dweep': 'neil-island',
+};
 
-export const INDIAN_MAJOR_CITIES: IndianMajorCity[] = (() => {
-  const seen = new Set<string>();
-  const unique: IndianMajorCity[] = [];
-  for (const city of [...INDIAN_CITIES_ONLY, ...KOLKATA_LOCAL_AREAS]) {
-    const key = city.slug.toLowerCase().trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    unique.push(city);
+export function normalizeIndianStateName(state: string): string {
+  const s = String(state || '').trim();
+  if (s === 'Chandigarh & Punjab') return 'Chandigarh';
+  return s;
+}
+
+function canonicalCityKey(slug: string, name: string): string {
+  const base = (slug || slugifyBasic(name)).toLowerCase().trim();
+  return CITY_ALIAS_TO_CANONICAL[base] || base;
+}
+
+function slugifyBasic(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .trim()
+    .replace(/&/g, 'and')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '');
+}
+
+// Keep ALL original 710 slugs untouched first, then append unique new all-India cities, towns & metro areas.
+function buildDeduplicatedRegistry() {
+  const seenSlugs = new Set<string>();
+  const seenStateCanon = new Set<string>();
+  const seenStateName = new Set<string>();
+  const citiesOnly: IndianMajorCity[] = [];
+  const localitiesOnly: IndianMajorCity[] = [];
+  const all: IndianMajorCity[] = [];
+
+  const registerExisting = (city: IndianMajorCity) => {
+    const slugKey = city.slug.toLowerCase().trim();
+    if (!slugKey || seenSlugs.has(slugKey)) return;
+    const stateNorm = normalizeIndianStateName(city.state).toLowerCase();
+    const canon = canonicalCityKey(slugKey, city.name);
+    seenSlugs.add(slugKey);
+    seenStateCanon.add(`${stateNorm}::${canon}`);
+    seenStateName.add(`${stateNorm}::${city.name.toLowerCase().trim()}`);
+    if (city.isLocality) {
+      localitiesOnly.push(city);
+    } else {
+      citiesOnly.push(city);
+    }
+    all.push(city);
+  };
+
+  // 1. Existing cities & Kolkata areas FIRST (100% preserved slugs & zero breaking URL changes)
+  for (const city of [...RAW_INDIAN_MAJOR_CITIES, ...EXTRA_INDIAN_CITIES]) {
+    registerExisting(city);
   }
-  return unique;
-})();
+  for (const area of KOLKATA_LOCAL_AREAS) {
+    registerExisting(area);
+  }
+
+  // 2. Append comprehensive all-India states, towns, hubs & metro localities with strict duplicate protection
+  for (const rawCity of ALL_INDIA_EXTRA_LOCATIONS) {
+    const stateNorm = normalizeIndianStateName(rawCity.state).toLowerCase();
+    const nameKey = rawCity.name.toLowerCase().trim();
+    const canon = canonicalCityKey(rawCity.slug, rawCity.name);
+
+    // Skip if already exists in this state (exact name OR canonical alias)
+    if (seenStateName.has(`${stateNorm}::${nameKey}`) || seenStateCanon.has(`${stateNorm}::${canon}`)) {
+      continue;
+    }
+
+    // Disambiguate slug ONLY if another state already uses that exact slug (e.g., Bilaspur CG vs Bilaspur HP)
+    let finalSlug = rawCity.slug.toLowerCase().trim();
+    if (!finalSlug) continue;
+    if (seenSlugs.has(finalSlug)) {
+      const candidate = `${finalSlug}-${slugifyBasic(rawCity.state)}`;
+      if (seenSlugs.has(candidate)) continue;
+      finalSlug = candidate;
+    }
+
+    const entry: IndianMajorCity = {
+      ...rawCity,
+      slug: finalSlug,
+    };
+
+    seenSlugs.add(finalSlug);
+    seenStateCanon.add(`${stateNorm}::${canon}`);
+    seenStateName.add(`${stateNorm}::${nameKey}`);
+    if (entry.isLocality) {
+      localitiesOnly.push(entry);
+    } else {
+      citiesOnly.push(entry);
+    }
+    all.push(entry);
+  }
+
+  return { citiesOnly, localitiesOnly, all };
+}
+
+const REGISTRY_RESULT = buildDeduplicatedRegistry();
+
+export const INDIAN_CITIES_ONLY: IndianMajorCity[] = REGISTRY_RESULT.citiesOnly;
+export const INDIAN_LOCALITIES_ONLY: IndianMajorCity[] = REGISTRY_RESULT.localitiesOnly;
+export const INDIAN_MAJOR_CITIES: IndianMajorCity[] = REGISTRY_RESULT.all;
+
+export const ALL_INDIAN_STATES: string[] = Array.from(
+  new Set(INDIAN_MAJOR_CITIES.map((c) => normalizeIndianStateName(c.state)))
+).sort((a, b) => a.localeCompare(b));
+
+export const ALL_LOCALITY_PARENT_CITIES: string[] = Array.from(
+  new Set(
+    INDIAN_LOCALITIES_ONLY.map((c) => c.parentCity).filter((v): v is string => Boolean(v))
+  )
+).sort((a, b) => a.localeCompare(b));
 
 export function slugifyCitySegment(input: string): string {
   return String(input || '')
