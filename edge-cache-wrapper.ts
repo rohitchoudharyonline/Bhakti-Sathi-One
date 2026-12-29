@@ -60,16 +60,28 @@ function withEdgeCacheHeaders(request: Request, response: Response) {
     headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
     headers.set('CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
   } else {
-    // Public API registries refresh automatically every 5 min and are purged on CMS writes.
-    headers.set('Cache-Control', 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600');
-    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
-    headers.set('CDN-Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+    // Browsers always revalidate so CMS tour updates show immediately; Cloudflare edge
+    // shields D1/Worker CPU for 60s and is purged automatically on CMS writes.
+    headers.set('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=60');
+    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
+    headers.set('CDN-Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+const BLOCKED_SCRAPER_UA = /Meta-ExternalAgent|Bytespider|CCBot|MJ12bot|DotBot|BLEXBot|PetalBot|DataForSeoBot/i;
+
 export default {
   async fetch(request: Request, env: any, ctx: any): Promise<Response> {
+    const reqUrl = new URL(request.url);
+    const ua = request.headers.get('User-Agent') || '';
+    if (reqUrl.pathname !== '/robots.txt' && BLOCKED_SCRAPER_UA.test(ua)) {
+      return new Response('Forbidden', {
+        status: 403,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' },
+      });
+    }
+
     if (!isPublicCacheable(request)) return app.fetch(request, env, ctx);
 
     const key = cacheKey(request);

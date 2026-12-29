@@ -81,7 +81,8 @@ export function updatePageSeo(config: SeoConfig) {
   const robotsFollow = config.noFollow ? 'nofollow' : 'follow';
   metaRobots.setAttribute('content', `${robotsIndex}, ${robotsFollow}, max-snippet:-1, max-image-preview:large, max-video-preview:-1`);
 
-  // 4. Update Canonical Link
+  // 4. Ensure India English document language & Canonical Link
+  document.documentElement.lang = 'en-IN';
   let linkCanonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
   if (!linkCanonical) {
     linkCanonical = document.createElement('link');
@@ -89,14 +90,18 @@ export function updatePageSeo(config: SeoConfig) {
     document.head.appendChild(linkCanonical);
   }
   const targetCanonical = config.canonicalUrl || (config.canonicalPath
-    ? `${window.location.origin}${config.canonicalPath.startsWith('/') ? config.canonicalPath : `/${config.canonicalPath}`}`
+    ? `https://holidayshunt.com${config.canonicalPath.startsWith('/') ? config.canonicalPath : `/${config.canonicalPath}`}`
     : window.location.href.split('?')[0]);
   linkCanonical.setAttribute('href', targetCanonical);
+
+  updateAlternateLink('en-IN', targetCanonical);
+  updateAlternateLink('x-default', targetCanonical);
 
   // 5. Update Open Graph, Twitter Card & Thumbnail Meta
   const resolvedOgTitle = config.ogTitle || config.title;
   const resolvedOgDesc = config.ogDescription || config.description;
 
+  updateMetaTag('property', 'og:locale', 'en_IN');
   updateMetaTag('property', 'og:title', resolvedOgTitle);
   updateMetaTag('property', 'og:description', resolvedOgDesc);
   updateMetaTag('property', 'og:url', targetCanonical);
@@ -134,4 +139,15 @@ function updateMetaTag(attrName: string, attrValue: string, content: string) {
     document.head.appendChild(element);
   }
   element.setAttribute('content', content);
+}
+
+function updateAlternateLink(hreflang: string, href: string) {
+  let element = document.querySelector(`link[rel="alternate"][hreflang="${hreflang}"]`) as HTMLLinkElement | null;
+  if (!element) {
+    element = document.createElement('link');
+    element.setAttribute('rel', 'alternate');
+    element.setAttribute('hreflang', hreflang);
+    document.head.appendChild(element);
+  }
+  element.setAttribute('href', href);
 }

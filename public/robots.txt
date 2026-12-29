@@ -2,60 +2,84 @@ User-agent: *
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: Googlebot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: Bingbot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: GPTBot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: OAI-SearchBot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: ChatGPT-User
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: ClaudeBot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /cms
+Disallow: /admin
+Disallow: /admin-rudra-0712
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /cms
+Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: Claude-Web
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: PerplexityBot
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: Google-Extended
 Allow: /
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
 
 User-agent: Applebot-Extended
@@ -64,7 +88,33 @@ Allow: /llms.txt
 Allow: /llms-full.txt
 Disallow: /cms
 Disallow: /admin
+Disallow: /admin-rudra-0712
 Disallow: /api/
+
+# Block aggressive non-search scrapers that cause fake/unengaged traffic spikes
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: MJ12bot
+Disallow: /
+
+User-agent: DotBot
+Disallow: /
+
+User-agent: BLEXBot
+Disallow: /
+
+User-agent: PetalBot
+Disallow: /
+
+User-agent: DataForSeoBot
+Disallow: /
 
 # AI / LLM Context: https://holidayshunt.com/llms.txt
 # Full AI Context: https://holidayshunt.com/llms-full.txt

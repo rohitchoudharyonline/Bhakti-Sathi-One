@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="scroll-smooth">
+<html lang="en-IN" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,6 +16,8 @@
     <meta name="description" content="Book customized Jammu & Kashmir and Himachal Pradesh tour packages with Holidays Hunt. Discover verified stays, Dal Lake houseboats, private cabs, and 24x7 local ground support." />
     <meta name="keywords" content="Holidays Hunt, Jammu & Kashmir tour packages, Himachal Pradesh tour packages, Kashmir holiday packages, Himachal travel packages, customized Himalayan travel" />
     <link rel="canonical" href="https://holidayshunt.com/" />
+    <link rel="alternate" hreflang="en-IN" href="https://holidayshunt.com/" />
+    <link rel="alternate" hreflang="x-default" href="https://holidayshunt.com/" />
     <link rel="alternate" type="text/plain" title="LLMs Context" href="/llms.txt" />
     <script>
       try {
@@ -32,10 +34,34 @@
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
 
-      gtag('config', 'G-PDMC6D7WSL');
+      (function () {
+        var suspectedBot = false;
+        try {
+          if (window.sessionStorage && window.sessionStorage.getItem('hh_suspected_bot') === '1') {
+            suspectedBot = true;
+          } else {
+            var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+            var isWebDriver = typeof navigator !== 'undefined' && navigator.webdriver === true;
+            if (isWebDriver || /HeadlessChrome|PhantomJS|Playwright|Puppeteer|Selenium|WebDriver|Lighthouse|GTmetrix|Pingdom|UptimeRobot|Bytespider|Meta-ExternalAgent|curl\/|python-requests|Scrapy|Go-http-client/i.test(ua)) {
+              suspectedBot = true;
+              try {
+                if (window.sessionStorage) window.sessionStorage.setItem('hh_suspected_bot', '1');
+              } catch (e) {}
+            }
+          }
+        } catch (e) {}
+
+        if (suspectedBot) {
+          gtag('set', { traffic_type: 'suspected_bot' });
+          gtag('config', 'G-PDMC6D7WSL', { traffic_type: 'suspected_bot' });
+        } else {
+          gtag('config', 'G-PDMC6D7WSL');
+        }
+      })();
     </script>
 
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_IN" />
     <meta property="og:site_name" content="Holidays Hunt" />
     <meta property="og:title" content="Holidays Hunt — Jammu & Kashmir and Himachal Pradesh Tour Packages" />
     <meta property="og:description" content="Book customized Jammu & Kashmir and Himachal Pradesh tour packages with Holidays Hunt. Discover verified stays, Dal Lake houseboats, private cabs, and 24x7 local ground support." />
@@ -58,14 +84,28 @@
     {
       "@context": "https://schema.org",
       "@type": "TravelAgency",
-      "name": "Holidays Hunt",
+      "@id": "https://holidayshunt.com/#travelagency",
+      "name": "Holidays Hunt Travel and Hospitality Pvt Ltd",
+      "alternateName": "Holidays Hunt",
+      "description": "Jammu-based Indian domestic travel agency specializing in customized Jammu & Kashmir and Himachal Pradesh tour packages with verified stays, Dal Lake houseboats, private cabs, and 24x7 local ground support.",
       "url": "https://holidayshunt.com",
       "logo": "https://holidayshunt.com/holidayshunt-logo.png",
       "telephone": "+919419915255",
       "email": "info@holidayshunt.com",
       "image": "https://images.unsplash.com/photo-1598091383021-15ddea10925d?auto=format&fit=crop&w=800&q=80",
+      "priceRange": "₹₹ - ₹₹₹₹",
+      "areaServed": "IN",
+      "availableLanguage": ["en-IN", "hi"],
+      "knowsAbout": [
+        "Jammu & Kashmir tour packages",
+        "Himachal Pradesh tour packages",
+        "Kashmir holiday packages",
+        "Domestic India tour packages"
+      ],
       "address": {
         "@type": "PostalAddress",
+        "addressLocality": "Jammu",
+        "addressRegion": "Jammu & Kashmir",
         "addressCountry": "IN"
       }
     }

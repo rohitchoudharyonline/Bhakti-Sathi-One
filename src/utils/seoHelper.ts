@@ -155,6 +155,39 @@ export function updateDocumentSEO(
     }
   }
 
+  // Ensure India English document language
+  document.documentElement.lang = 'en-IN';
+
+  // OG Locale
+  let ogLocale = document.querySelector('meta[property="og:locale"]');
+  if (!ogLocale) {
+    ogLocale = document.createElement('meta');
+    ogLocale.setAttribute('property', 'og:locale');
+    document.head.appendChild(ogLocale);
+  }
+  ogLocale.setAttribute('content', 'en_IN');
+
+  // Self-referencing canonical & hreflang
+  const canonicalHref = `https://holidayshunt.com${window.location.pathname || '/'}`;
+  let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+  if (!canonicalLink) {
+    canonicalLink = document.createElement('link');
+    canonicalLink.setAttribute('rel', 'canonical');
+    document.head.appendChild(canonicalLink);
+  }
+  canonicalLink.setAttribute('href', canonicalHref);
+
+  for (const hreflang of ['en-IN', 'x-default']) {
+    let alt = document.querySelector(`link[rel="alternate"][hreflang="${hreflang}"]`) as HTMLLinkElement | null;
+    if (!alt) {
+      alt = document.createElement('link');
+      alt.setAttribute('rel', 'alternate');
+      alt.setAttribute('hreflang', hreflang);
+      document.head.appendChild(alt);
+    }
+    alt.setAttribute('href', canonicalHref);
+  }
+
   // Keywords
   if (keywords) {
     let kwMeta = document.querySelector('meta[name="keywords"]');

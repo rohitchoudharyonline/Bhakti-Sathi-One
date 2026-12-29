@@ -3,6 +3,7 @@ import { TourPackage } from '../../types/tour';
 import { useTours } from '../../context/TourContext';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import {
   X,
   Send,
@@ -49,6 +50,7 @@ export const InquiryModal: React.FC<InquiryModalProps> = ({
   const [specialRequests, setSpecialRequests] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [submittedInquiryId, setSubmittedInquiryId] = useState('');
+  const [honeypot, setHoneypot] = useState('');
 
   if (!isOpen) return null;
 
@@ -60,6 +62,7 @@ export const InquiryModal: React.FC<InquiryModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim()) return;
     if (!travelerName.trim() || !phone.trim() || !isValidEmail(email)) return;
 
     const newInq = {
@@ -184,6 +187,7 @@ Please share the complete pilgrimage itinerary, darshan assistance details, and 
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <HoneypotField id="inquiry-modal-website" value={honeypot} onChange={setHoneypot} />
             {/* Selected Package Banner */}
             <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 flex items-center gap-3">
               <img

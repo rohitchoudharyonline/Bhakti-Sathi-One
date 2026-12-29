@@ -148,11 +148,33 @@ interface DecodedRegistryItem {
 // In-memory locks and synchronization status tracking
 let isHydrating = false;
 let isInitialized = false;
+let inFlightLoadPromise: Promise<boolean> | null = null;
 const inFlightPushes = new Map<string, Promise<boolean>>();
 const pendingSyncQueue = new Map<string, { value: string; options: { allowMediaDeletion?: boolean; allowTourDeletion?: boolean } }>();
 const lastSyncedTimestamps = new Map<string, number>();
 
 const PENDING_TOUR_SYNC_KEY = 'hh_pending_tour_sync_ids';
+const LAST_TOUR_WRITE_KEY = 'hh_tour_packages_last_write_at';
+const LAST_DEST_WRITE_KEY = 'hh_destinations_last_write_at';
+const RECENT_WRITE_BYPASS_MS = 10 * 60 * 1000; // 10 min bypass after CMS edit in this browser
+
+function getRecentWriteTimestamp(key: string): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const ts = raw ? Number(raw) : 0;
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function markRecentWrite(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, String(Date.now()));
+  } catch {}
+}
 
 export function getPendingTourSyncIds(): string[] {
   if (typeof window === 'undefined') return [];
@@ -335,7 +357,21 @@ export function clearSharedRegistryCache() {
   }
 }
 
-export async function loadAuthoritativeServerContent(): Promise<boolean> {
+export async function loadAuthoritativeServerContent(options?: { forceFresh?: boolean }): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (inFlightLoadPromise && !options?.forceFresh) {
+    return inFlightLoadPromise;
+  }
+  const task = runLoadAuthoritativeServerContent(Boolean(options?.forceFresh));
+  inFlightLoadPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightLoadPromise === task) inFlightLoadPromise = null;
+  }
+}
+
+async function runLoadAuthoritativeServerContent(forceFresh: boolean): Promise<boolean> {
   if (typeof window === 'undefined') return false;
 
   try {
@@ -403,18 +439,28 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
     } catch {}
 
     // Preserve any locally created/edited tour packages that have not yet been
-    // confirmed by D1 so an interrupted sync or page reload cannot lose them.
+    // confirmed by D1 (or were just edited in this browser) so an interrupted
+    // sync, CDN cache lag, or page reload cannot revert them.
     let pendingLocalPackages: any[] = [];
+    let allLocalPackagesSnapshot: any[] = [];
+    const lastLocalTourWriteAt = getRecentWriteTimestamp(LAST_TOUR_WRITE_KEY);
+    const hasRecentLocalTourWrite = lastLocalTourWriteAt > 0 && (Date.now() - lastLocalTourWriteAt) < RECENT_WRITE_BYPASS_MS;
     try {
       const pendingIds = new Set(getPendingTourSyncIds().map((x) => x.toLowerCase()));
       const rawPkgs = window.localStorage.getItem('hh_tour_packages_v2');
-      if (rawPkgs && pendingIds.size > 0) {
+      if (rawPkgs) {
         const parsedPkgs = JSON.parse(rawPkgs);
         if (Array.isArray(parsedPkgs)) {
-          pendingLocalPackages = parsedPkgs.filter((pkg: any) => {
+          allLocalPackagesSnapshot = parsedPkgs.filter((pkg: any) => {
             const id = String(pkg?.id || '').trim().toLowerCase();
-            return id && pendingIds.has(id) && !DISALLOWED_DUMMY_PACKAGE_IDS.has(String(pkg?.id || ''));
+            return id && !DISALLOWED_DUMMY_PACKAGE_IDS.has(String(pkg?.id || ''));
           });
+          if (pendingIds.size > 0) {
+            pendingLocalPackages = allLocalPackagesSnapshot.filter((pkg: any) => {
+              const id = String(pkg?.id || '').trim().toLowerCase();
+              return id && pendingIds.has(id);
+            });
+          }
         }
       }
     } catch {}
@@ -477,10 +523,16 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       lowerPath.startsWith('/cms') ||
       lowerPath.startsWith('/admin');
 
-    const contentsUrl = isCmsFreshView
+    const lastLocalDestWriteAt = getRecentWriteTimestamp(LAST_DEST_WRITE_KEY);
+    const hasRecentLocalWrite =
+      hasRecentLocalTourWrite ||
+      (lastLocalDestWriteAt > 0 && (Date.now() - lastLocalDestWriteAt) < RECENT_WRITE_BYPASS_MS);
+    const shouldBypassCache = isCmsFreshView || forceFresh || hasRecentLocalWrite;
+
+    const contentsUrl = shouldBypassCache
       ? '/api/contents?type=shared_local_state&_nocache=' + Date.now()
       : '/api/contents?type=shared_local_state';
-    const response = await fetch(contentsUrl, isCmsFreshView
+    const response = await fetch(contentsUrl, shouldBypassCache
       ? {
           credentials: 'include',
           cache: 'no-store',
@@ -819,6 +871,13 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
 
     let packagesNeedRetrySync = false;
     const packageItemForDeletion = serverItemsByKey.get('hh_tour_packages_v2');
+    const serverPkgRowTs = packageItemForDeletion?.updatedAt ? new Date(packageItemForDeletion.updatedAt).getTime() : 0;
+    const serverPkgIsStaleComparedToLocalWrite =
+      hasRecentLocalTourWrite &&
+      allLocalPackagesSnapshot.length > 0 &&
+      serverPkgRowTs > 0 &&
+      lastLocalTourWriteAt > serverPkgRowTs + 1500;
+
     if (packageItemForDeletion) {
       try {
         const parsed = JSON.parse(packageItemForDeletion.value);
@@ -830,7 +889,32 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
               })
             : parsed;
 
-          if (pendingLocalPackages.length > 0) {
+          // If this browser just saved a tour update and an edge/cache response returned
+          // an older registry snapshot, never revert the user's edited tour details.
+          if (serverPkgIsStaleComparedToLocalWrite) {
+            const localById = new Map<string, any>();
+            for (const lp of allLocalPackagesSnapshot) {
+              const id = String(lp?.id || '').trim().toLowerCase();
+              if (id && !deletedPackageIds.has(id)) localById.set(id, lp);
+            }
+            const mergedById = new Map<string, any>();
+            for (const lp of localById.values()) {
+              mergedById.set(String(lp.id).trim().toLowerCase(), lp);
+            }
+            for (const sp of filtered) {
+              const id = String(sp?.id || '').trim().toLowerCase();
+              if (!id || deletedPackageIds.has(id)) continue;
+              const existingLocal = mergedById.get(id);
+              if (!existingLocal) {
+                mergedById.set(id, sp);
+              } else {
+                const localTs = existingLocal?.updatedAt ? new Date(existingLocal.updatedAt).getTime() : 0;
+                const serverTs = sp?.updatedAt ? new Date(sp.updatedAt).getTime() : 0;
+                if (serverTs > localTs) mergedById.set(id, sp);
+              }
+            }
+            filtered = Array.from(mergedById.values());
+          } else if (pendingLocalPackages.length > 0) {
             const activePending = pendingLocalPackages.filter((pkg: any) => {
               const id = String(pkg?.id || '').trim().toLowerCase();
               return id && !deletedPackageIds.has(id);
@@ -987,80 +1071,85 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       }
     } catch {}
 
-    try {
-      const serverCityItem = serverItemsByKey.get('hh_city_landing_pages_v1');
-      let serverCities: any[] = [];
-      let serverCitiesFetchOk = true;
-      if (serverCityItem?.value) {
-        try {
-          const parsedServerCity = JSON.parse(serverCityItem.value);
-          if (Array.isArray(parsedServerCity)) {
-            serverCities = parsedServerCity;
-          } else if (parsedServerCity && typeof parsedServerCity === 'object' && parsedServerCity.__hhChunked === true) {
-            const manifestVersion = String(parsedServerCity.updatedAt || '');
-            const expectedCount = Number(parsedServerCity.totalCount || 0);
-            let cachedManifestVersion = '';
-            try {
-              cachedManifestVersion = window.localStorage.getItem('hh_city_manifest_updated_at') || '';
-            } catch {}
+    // Do NOT block tours/destinations/settings hydration behind the ~26MB chunked
+    // /api/city-pages download! Grab the city-page manifest reference now, hydrate
+    // & paint all core registries immediately, then sync city pages in the background.
+    const serverCityItemDeferred = serverItemsByKey.get('hh_city_landing_pages_v1');
+    serverItemsByKey.delete('hh_city_landing_pages_v1');
 
-            // Reuse the local IndexedDB copy on normal visits when the server manifest
-            // version hasn't changed — avoids re-downloading the full ~26MB JSON bundle.
-            const canReuseIdb =
-              !isCmsFreshView &&
-              Boolean(manifestVersion) &&
-              cachedManifestVersion === manifestVersion &&
-              localCitiesFromIdb.length > 0 &&
-              (expectedCount === 0 || localCitiesFromIdb.length >= expectedCount);
+    const hydrateCityPagesInBackground = async () => {
+      try {
+        let serverCities: any[] = [];
+        let serverCitiesFetchOk = true;
+        if (serverCityItemDeferred?.value) {
+          try {
+            const parsedServerCity = JSON.parse(serverCityItemDeferred.value);
+            if (Array.isArray(parsedServerCity)) {
+              serverCities = parsedServerCity;
+            } else if (parsedServerCity && typeof parsedServerCity === 'object' && parsedServerCity.__hhChunked === true) {
+              const manifestVersion = String(parsedServerCity.updatedAt || '');
+              const expectedCount = Number(parsedServerCity.totalCount || 0);
+              let cachedManifestVersion = '';
+              try {
+                cachedManifestVersion = window.localStorage.getItem('hh_city_manifest_updated_at') || '';
+              } catch {}
 
-            if (canReuseIdb) {
-              serverCities = localCitiesFromIdb;
-              serverCitiesFetchOk = true;
-            } else {
-              serverCitiesFetchOk = false;
-              const cityPagesUrl = isCmsFreshView
-                ? '/api/city-pages?_nocache=' + Date.now()
-                : (manifestVersion
-                    ? '/api/city-pages?v=' + encodeURIComponent(manifestVersion)
-                    : '/api/city-pages');
-              const fullRes = await fetch(
-                cityPagesUrl,
-                isCmsFreshView
-                  ? {
-                      credentials: 'include',
-                      cache: 'no-store',
-                      headers: { Accept: 'application/json' },
+              // Reuse IndexedDB whenever the manifest version matches — even in CMS unless
+              // forceFresh is explicitly requested — to avoid re-downloading 26MB on every click.
+              const canReuseIdb =
+                !forceFresh &&
+                Boolean(manifestVersion) &&
+                cachedManifestVersion === manifestVersion &&
+                localCitiesFromIdb.length > 0 &&
+                (expectedCount === 0 || localCitiesFromIdb.length >= expectedCount);
+
+              if (canReuseIdb) {
+                serverCities = localCitiesFromIdb;
+                serverCitiesFetchOk = true;
+              } else {
+                serverCitiesFetchOk = false;
+                const cityPagesUrl = isCmsFreshView
+                  ? '/api/city-pages?_nocache=' + Date.now()
+                  : (manifestVersion
+                      ? '/api/city-pages?v=' + encodeURIComponent(manifestVersion)
+                      : '/api/city-pages');
+                const fullRes = await fetch(
+                  cityPagesUrl,
+                  isCmsFreshView
+                    ? {
+                        credentials: 'include',
+                        cache: 'no-store',
+                        headers: { Accept: 'application/json' },
+                      }
+                    : {
+                        credentials: 'same-origin',
+                        headers: { Accept: 'application/json' },
+                      }
+                ).catch(() => null);
+                if (fullRes && fullRes.ok) {
+                  const fullJson = await fullRes.json().catch(() => null);
+                  if (Array.isArray(fullJson?.data)) {
+                    serverCities = fullJson.data;
+                    serverCitiesFetchOk = true;
+                    if (manifestVersion) {
+                      try { window.localStorage.setItem('hh_city_manifest_updated_at', manifestVersion); } catch {}
                     }
-                  : {
-                      credentials: 'same-origin',
-                      headers: { Accept: 'application/json' },
-                    }
-              ).catch(() => null);
-              if (fullRes && fullRes.ok) {
-                const fullJson = await fullRes.json().catch(() => null);
-                if (Array.isArray(fullJson?.data)) {
-                  serverCities = fullJson.data;
-                  serverCitiesFetchOk = true;
-                  if (manifestVersion) {
-                    try { window.localStorage.setItem('hh_city_manifest_updated_at', manifestVersion); } catch {}
                   }
                 }
               }
             }
+          } catch {
+            serverCitiesFetchOk = false;
           }
-        } catch {
-          serverCitiesFetchOk = false;
         }
-      }
 
-      // If the server manifest is chunked and fetching /api/city-pages failed,
-      // DO NOT overwrite localStorage or IndexedDB with an empty/partial array!
-      if (!serverCitiesFetchOk) {
-        console.warn('[ContentSync] Failed to fetch chunked city pages from server; keeping local/IndexedDB backup intact.');
-        serverItemsByKey.delete('hh_city_landing_pages_v1');
-      } else {
+        if (!serverCitiesFetchOk) {
+          console.warn('[ContentSync] Failed to fetch chunked city pages from server; keeping local/IndexedDB backup intact.');
+          return;
+        }
+
         const bySlug = new Map<string, any>();
-
+        let bgCityNeedsRetry = false;
         const mergeCityEntry = (cp: any, markDirtyIfNewer: boolean) => {
           const slug = String(cp?.slug || '').trim().toLowerCase();
           const id = String(cp?.id || '').trim().toLowerCase();
@@ -1068,37 +1157,50 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
           const existing = bySlug.get(slug);
           if (!existing) {
             bySlug.set(slug, cp);
-            if (markDirtyIfNewer) cityPagesNeedRetrySync = true;
+            if (markDirtyIfNewer) bgCityNeedsRetry = true;
           } else {
             const existingTs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : 0;
             const nextTs = cp?.updatedAt ? new Date(cp.updatedAt).getTime() : 0;
             if (nextTs > existingTs) {
               bySlug.set(slug, cp);
-              if (markDirtyIfNewer) cityPagesNeedRetrySync = true;
+              if (markDirtyIfNewer) bgCityNeedsRetry = true;
             }
           }
         };
 
-        // 1. Authoritative server pages
         for (const cp of serverCities) mergeCityEntry(cp, false);
-        // 2. IndexedDB backup (full list, no 5MB quota limit)
         for (const cp of localCitiesFromIdb) mergeCityEntry(cp, true);
-        // 3. localStorage cache (may contain newest edits)
         for (const cp of localCitiesFromStorage) mergeCityEntry(cp, true);
 
-        if (bySlug.size > 0 || serverCityItem) {
+        if (bySlug.size > 0 || serverCityItemDeferred) {
           const mergedArray = Array.from(bySlug.values());
-          // Always persist full merged list to IndexedDB (unlimited quota)
+          const serialized = JSON.stringify(mergedArray);
           void saveCityPagesToIdb(mergedArray as CityLandingPage[]);
-          serverItemsByKey.set('hh_city_landing_pages_v1', {
-            id: 'registry-city-pages-v1',
-            storageKey: 'hh_city_landing_pages_v1',
-            value: JSON.stringify(mergedArray),
-            updatedAt: new Date().toISOString(),
-          });
+          const wasHydrating = isHydrating;
+          isHydrating = true;
+          try {
+            window.localStorage.setItem('hh_city_landing_pages_v1', serialized);
+          } catch (cityQuotaErr) {
+            console.warn('[ContentSync] City pages exceeded localStorage quota; stored in IndexedDB instead.', cityQuotaErr);
+          } finally {
+            isHydrating = wasHydrating;
+          }
+          const ts = Date.now();
+          lastSyncedTimestamps.set('hh_city_landing_pages_v1', ts);
+          try { window.localStorage.setItem('_sync_time_hh_city_landing_pages_v1', String(ts)); } catch {}
+          try {
+            window.dispatchEvent(
+              new CustomEvent('holidayshunt_content_synced', {
+                detail: { keys: ['hh_city_landing_pages_v1'] },
+              })
+            );
+          } catch {}
+          if (bgCityNeedsRetry) {
+            void syncRegistryToServer('hh_city_landing_pages_v1', serialized);
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    };
 
     isHydrating = true;
     try {
@@ -1212,7 +1314,7 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       } catch {}
     }
 
-    // Broadcast synchronization to all in-memory React contexts
+    // Broadcast synchronization to all in-memory React contexts IMMEDIATELY
     try {
       window.dispatchEvent(
         new CustomEvent('holidayshunt_content_synced', {
@@ -1221,7 +1323,10 @@ export async function loadAuthoritativeServerContent(): Promise<boolean> {
       );
     } catch {}
 
-
+    // Hydrate city SEO pages asynchronously so they never block tours or destinations.
+    if (serverCityItemDeferred) {
+      void hydrateCityPagesInBackground();
+    }
 
     return true;
   } catch (err) {
@@ -1598,6 +1703,9 @@ export async function syncRegistryToServer(
         syncHeaders['X-CMS-Token'] = token;
       }
 
+      if (key === 'hh_tour_packages_v2') markRecentWrite(LAST_TOUR_WRITE_KEY);
+      if (key === 'hh_destinations_registry_v2') markRecentWrite(LAST_DEST_WRITE_KEY);
+
       // 1. Try PUT first (deterministic record update)
       const putRes = await fetch(`/api/contents/${encodeURIComponent(registry.id)}`, {
         method: 'PUT',
@@ -1612,6 +1720,7 @@ export async function syncRegistryToServer(
         lastSyncedTimestamps.set(key, now);
         window.localStorage.setItem(`_sync_time_${key}`, String(now));
         if (key === 'hh_tour_packages_v2') {
+          markRecentWrite(LAST_TOUR_WRITE_KEY);
           try {
             const pushed = JSON.parse(value);
             if (Array.isArray(pushed)) {
@@ -1619,6 +1728,7 @@ export async function syncRegistryToServer(
             }
           } catch {}
         }
+        if (key === 'hh_destinations_registry_v2') markRecentWrite(LAST_DEST_WRITE_KEY);
         return true;
       }
 

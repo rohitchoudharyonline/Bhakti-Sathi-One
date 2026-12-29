@@ -64,6 +64,7 @@ import { generateAgencyReviewSchema } from '../../utils/seoEngine';
 import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import { TravelerReviewsSection } from './TravelerReviewsSection';
 import { PencilTempleIllustration } from './PencilTempleIllustration';
 import { HandpickedYatraPackagesSection, CategoryToursCarouselSection } from './HandpickedYatraPackagesSection';
@@ -286,7 +287,7 @@ export const LuxuryHomepage: React.FC = () => {
     updatePageSeo({
       title: homeSeo?.metaTitle || "Holidays Hunt — Jammu & Kashmir and Himachal Pradesh Tour Packages",
       description: homeSeo?.metaDescription || "Book customized Jammu & Kashmir and Himachal Pradesh tour packages with Holidays Hunt. Discover verified stays, Dal Lake houseboats, private cabs, and 24x7 local ground support.",
-      canonicalUrl: homeSeo?.canonicalUrl || "https://holidayshunt.com",
+      canonicalUrl: homeSeo?.canonicalUrl || "https://holidayshunt.com/",
       canonicalPath: "/",
       schemaData: [websiteSchema, agencySchema],
       noIndex: homeSeo?.noIndex,
@@ -488,6 +489,7 @@ export const LuxuryHomepage: React.FC = () => {
   const [leadNotes, setLeadNotes] = useState('');
   const [leadSubmitted, setLeadSubmitted] = useState(false);
   const [submittedWaUrl, setSubmittedWaUrl] = useState('');
+  const [leadHoneypot, setLeadHoneypot] = useState('');
 
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -558,6 +560,7 @@ export const LuxuryHomepage: React.FC = () => {
 
   const handleCustomLeadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (leadHoneypot.trim()) return;
     if (!leadName.trim() || !isValidPhone(leadPhone)) return;
     if (leadEmail.trim() && !isValidEmail(leadEmail)) return;
 
@@ -1386,6 +1389,7 @@ export const LuxuryHomepage: React.FC = () => {
                 </div>
               ) : (
                 <form onSubmit={handleCustomLeadSubmit} className="space-y-3 pt-1">
+                  <HoneypotField id="homepage-lead-website" value={leadHoneypot} onChange={setLeadHoneypot} />
                   <div className="flex items-center justify-between pb-2.5 border-b border-stone-100">
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-xl bg-[#FDF2F2] border border-[#9b0000]/30 text-[#9b0000] flex items-center justify-center shrink-0 shadow-xs">

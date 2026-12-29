@@ -5,6 +5,7 @@ import { BrandLogo } from '../common/BrandLogo';
 import { ArrowRight, CalendarDays, Heart, MapPin, Menu, Search, Star, X, MessageCircle, Phone } from 'lucide-react';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 
 const destinations = [
   { name: 'Jammu & Kashmir', sub: 'Scenic Mountain Valleys & Sacred Shrines', image: 'https://images.unsplash.com/photo-1719377678428-d9bcec6976f3?auto=format&fit=crop&w=800&q=85' },
@@ -21,6 +22,7 @@ export const PremiumTravelMarketplace: React.FC = () => {
   const [name, setName] = useState(travelerUser?.name || '');
   const [email, setEmail] = useState(travelerUser?.email || '');
   const [phone, setPhone] = useState('');
+  const [honeypot, setHoneypot] = useState('');
 
   const selected = selectedPackageId ? packages.find(p => p.id === selectedPackageId || p.slug === selectedPackageId || p.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') === selectedPackageId.toLowerCase()) : undefined;
   if (selected) return <PremiumPackageDetail pkg={selected} onBack={() => setSelectedPackageId(null)} />;
@@ -37,6 +39,7 @@ export const PremiumTravelMarketplace: React.FC = () => {
   const isFormValid = Boolean(name.trim() && phone.trim() && isValidEmail(email));
 
   const sendQuickInquiry = () => {
+    if (honeypot.trim()) return;
     if (!name.trim() || !phone.trim() || !isValidEmail(email)) return;
     submitInquiry({
       packageId: filtered[0]?.id || '',
@@ -158,6 +161,7 @@ export const PremiumTravelMarketplace: React.FC = () => {
             <BrandLogo size="xs" className="mb-2" />
             <h3 className="text-xl font-black text-[#1D1C1C] mt-1">Get Custom Holiday Quote</h3>
             <div className="grid gap-3 mt-4">
+              <HoneypotField id="marketplace-lead-website" value={honeypot} onChange={setHoneypot} />
               <input value={name} onChange={e => setName(e.target.value)} placeholder="Full Name *" className="border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-stone-900" />
               <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="WhatsApp / Phone Number *" className="border border-stone-300 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:border-stone-900" />
               <EmailVerificationInput

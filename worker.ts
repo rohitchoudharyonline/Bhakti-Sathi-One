@@ -200,16 +200,27 @@ export default {
         if (seoCleanPath === '/robots.txt' && isReadMethod) {
           const robots = [
             'User-agent: *', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
-            'User-agent: Googlebot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: Bingbot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: GPTBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: OAI-SearchBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: ChatGPT-User', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: ClaudeBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: Claude-Web', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: PerplexityBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: Google-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
-            'User-agent: Applebot-Extended', 'Allow: /', 'Allow: /llms.txt', 'Allow: /llms-full.txt', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /api/', '',
+            'User-agent: Googlebot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Bingbot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: GPTBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: OAI-SearchBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: ChatGPT-User', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: ClaudeBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Claude-SearchBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Claude-User', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Claude-Web', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: PerplexityBot', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Google-Extended', 'Allow: /', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            'User-agent: Applebot-Extended', 'Allow: /', 'Allow: /llms.txt', 'Allow: /llms-full.txt', 'Disallow: /cms', 'Disallow: /admin', 'Disallow: /admin-rudra-0712', 'Disallow: /api/', '',
+            '# Block aggressive non-search scrapers that cause fake/unengaged traffic spikes',
+            'User-agent: Meta-ExternalAgent', 'Disallow: /', '',
+            'User-agent: Bytespider', 'Disallow: /', '',
+            'User-agent: CCBot', 'Disallow: /', '',
+            'User-agent: MJ12bot', 'Disallow: /', '',
+            'User-agent: DotBot', 'Disallow: /', '',
+            'User-agent: BLEXBot', 'Disallow: /', '',
+            'User-agent: PetalBot', 'Disallow: /', '',
+            'User-agent: DataForSeoBot', 'Disallow: /', '',
             '# AI / LLM Context: https://holidayshunt.com/llms.txt',
             '# Full AI Context: https://holidayshunt.com/llms-full.txt',
             'Sitemap: https://holidayshunt.com/sitemap.xml', '',
@@ -231,8 +242,11 @@ export default {
             '/robots.txt',
             '/api/city-pages',
             '/api/destinations',
+            '/api/contents',
             '/api/contents?type=shared_local_state',
+            '/api/contents/registry-packages',
             '/api/contents/registry-destinations',
+            '/api/contents/registry-settings-v2',
           ];
           const targets: string[] = [];
           for (const p of paths) {
@@ -751,6 +765,9 @@ export default {
           if (contentLength > 12000) return json({ error: 'Enquiry is too large.' }, 413, publicHeaders(env, request));
           const b = await request.json().catch(() => null) as any;
           if (!b || typeof b !== 'object') return json({ error: 'Invalid enquiry.' }, 400, publicHeaders(env, request));
+          if (String(b.company_website || b.website || '').trim()) {
+            return json({ success: true }, 200, privateHeaders(env, request));
+          }
 
           const name = text(b.name, 120);
           const phone = text(b.phone, 40);
@@ -1006,7 +1023,9 @@ export default {
               : isSharedList
                 ? {
                     ...publicHeaders(env, request),
-                    'Cache-Control': 'public, max-age=30, s-maxage=300, stale-while-revalidate=3600',
+                    'Cache-Control': 'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=60',
+                    'Cloudflare-CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=60',
+                    'CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=60',
                   }
                 : publicCacheHeaders(env, request);
 
@@ -1692,14 +1711,18 @@ export default {
         }
         if(pathname==='/api/notify-lead'&&request.method==='POST'){
           if(!env.DB)return json({error:'Database unavailable.'},503,privateHeaders(env,request));
-          const b=await request.json().catch(()=>({})),
-                lead=b.leadData||b,
-                name=text(lead.travelerName||lead.name,120),
+          const b=await request.json().catch(()=>({})) as any,
+                lead=b.leadData||b;
+          if(String(lead?.company_website||lead?.website||b?.company_website||b?.website||'').trim()){
+            return json({success:true},200,publicHeaders(env,request));
+          }
+          const name=text(lead.travelerName||lead.name,120),
                 phone=text(lead.phone,40),
                 pack=text(lead.packageTitle||lead.package,200),
                 email=text(lead.email,160),
                 notes=text(lead.specialRequests||lead.notes,1000);
           if(!name||!phone)return json({error:'Name and phone are required.'},400,privateHeaders(env,request));
+          const escEmail=(v:string)=>v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
           await env.DB.prepare('INSERT INTO leads (name,phone,package,created_at) VALUES (?,?,?,?)').bind(name,phone,pack,new Date().toISOString()).run();
           if(env.RESEND_API_KEY){
             try {
@@ -1710,7 +1733,7 @@ export default {
                   from: env.FROM_EMAIL || 'Holidays Hunt <onboarding@resend.dev>',
                   to:[env.NOTIFICATION_EMAIL || 'rohitchoudharyonline@gmail.com'],
                   subject:`New Lead: ${pack||'Tour Inquiry'} - ${name}`,
-                  html:`<h2>New Lead Received!</h2><p><strong>Name:</strong> ${name}</p><p><strong>Phone:</strong> ${phone}</p><p><strong>Email:</strong> ${email||'N/A'}</p><p><strong>Package:</strong> ${pack||'Custom'}</p><p><strong>Notes:</strong> ${notes||'None'}</p>`
+                  html:`<h2>New Lead Received!</h2><p><strong>Name:</strong> ${escEmail(name)}</p><p><strong>Phone:</strong> ${escEmail(phone)}</p><p><strong>Email:</strong> ${escEmail(email||'N/A')}</p><p><strong>Package:</strong> ${escEmail(pack||'Custom')}</p><p><strong>Notes:</strong> ${escEmail(notes||'None')}</p>`
                 })
               });
             } catch(e) { console.error('Cloudflare Worker email notification failed:', e); }
@@ -2102,9 +2125,17 @@ ${command}`;
             ...(ogImage ? { image: [ogImage] } : {}),
             provider: {
               '@type': 'TravelAgency',
-              name: 'Holidays Hunt',
+              name: 'Holidays Hunt Travel and Hospitality Pvt Ltd',
+              alternateName: 'Holidays Hunt',
               url: origin,
               telephone: '+919419915255',
+              areaServed: 'IN',
+              address: {
+                '@type': 'PostalAddress',
+                addressLocality: 'Jammu',
+                addressRegion: 'Jammu & Kashmir',
+                addressCountry: 'IN',
+              },
             },
             ...(matchedPkg.startingPrice
               ? {
@@ -2292,7 +2323,19 @@ ${command}`;
             description,
             url: canonicalUrl,
             ...(ogImage ? { image: [ogImage] } : {}),
-            provider: { '@type': 'TravelAgency', name: 'Holidays Hunt', url: origin },
+            provider: {
+              '@type': 'TravelAgency',
+              name: 'Holidays Hunt Travel and Hospitality Pvt Ltd',
+              alternateName: 'Holidays Hunt',
+              url: origin,
+              areaServed: 'IN',
+              address: {
+                '@type': 'PostalAddress',
+                addressLocality: 'Jammu',
+                addressRegion: 'Jammu & Kashmir',
+                addressCountry: 'IN',
+              },
+            },
           },
         ];
         if (Array.isArray(matchedCityPage.faqs) && matchedCityPage.faqs.length > 0) {
@@ -2368,6 +2411,14 @@ ${command}`;
         html = html.replace(
           /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
           `<link rel="canonical" href="${escHtml(seo.canonicalUrl)}" />`
+        );
+        html = html.replace(
+          /<link\s+rel="alternate"\s+hreflang="en-IN"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="en-IN" href="${escHtml(seo.canonicalUrl)}" />`
+        );
+        html = html.replace(
+          /<link\s+rel="alternate"\s+hreflang="x-default"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="x-default" href="${escHtml(seo.canonicalUrl)}" />`
         );
         html = html.replace(
           /<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i,

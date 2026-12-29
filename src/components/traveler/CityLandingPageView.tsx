@@ -40,6 +40,7 @@ import { Navbar } from '../common/Navbar';
 import { Footer } from './Footer';
 import { InquiryModal } from './InquiryModal';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import { resolveDisplayImage, handleImageError } from '../../utils/imageResolver';
 import { formatPackagePrice } from '../../utils/priceHelper';
 import { toPublicSeoImageUrl, updatePageSeo } from '../../utils/seo';
@@ -189,6 +190,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
   const [leadPhone, setLeadPhone] = useState('');
   const [leadTravelDate, setLeadTravelDate] = useState('');
   const [leadSuccess, setLeadSuccess] = useState(false);
+  const [leadHoneypot, setLeadHoneypot] = useState('');
 
   const filteredPackages = useMemo(() => {
     const baseList = featuredTour
@@ -318,8 +320,16 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
         touristType: ['Family Travelers', 'Couples', 'Pilgrims', `Travelers from ${page.cityName}`],
         provider: {
           '@type': 'TravelAgency',
-          name: agencySettings.agencyName || 'Holidays Hunt',
+          name: 'Holidays Hunt Travel and Hospitality Pvt Ltd',
+          alternateName: agencySettings.agencyName || 'Holidays Hunt',
           url: origin,
+          areaServed: 'IN',
+          address: {
+            '@type': 'PostalAddress',
+            addressLocality: 'Jammu',
+            addressRegion: 'Jammu & Kashmir',
+            addressCountry: 'IN',
+          },
         },
       },
       {
@@ -330,8 +340,16 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
         url: canonical,
         provider: {
           '@type': 'TravelAgency',
-          name: agencySettings.agencyName || 'Holidays Hunt',
+          name: 'Holidays Hunt Travel and Hospitality Pvt Ltd',
+          alternateName: agencySettings.agencyName || 'Holidays Hunt',
           url: origin,
+          areaServed: 'IN',
+          address: {
+            '@type': 'PostalAddress',
+            addressLocality: 'Jammu',
+            addressRegion: 'Jammu & Kashmir',
+            addressCountry: 'IN',
+          },
         },
         areaServed: [
           {
@@ -442,6 +460,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
 
   const handleCityLeadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (leadHoneypot.trim()) return;
     if (!isLeadFormValid) return;
 
     submitInquiry({
@@ -1216,6 +1235,7 @@ export const CityLandingPageView: React.FC<CityLandingPageViewProps> = ({ slug }
                 </p>
 
                 <form onSubmit={handleCityLeadSubmit} className="mt-4 space-y-3">
+                  <HoneypotField id="city-lead-website" value={leadHoneypot} onChange={setLeadHoneypot} />
                   <div>
                     <label className="text-[11px] font-bold text-stone-700 block mb-1">
                       Full Name *

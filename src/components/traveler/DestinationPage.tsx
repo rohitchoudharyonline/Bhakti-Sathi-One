@@ -42,6 +42,7 @@ import { Navbar } from '../common/Navbar';
 import { Footer } from './Footer';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 
 export const DestinationPage: React.FC = () => {
   const {
@@ -130,6 +131,7 @@ export const DestinationPage: React.FC = () => {
   const [leadPhone, setLeadPhone] = useState('');
   const [leadTravelDate, setLeadTravelDate] = useState('');
   const [leadSuccess, setLeadSuccess] = useState(false);
+  const [leadHoneypot, setLeadHoneypot] = useState('');
 
   // Filter packages specifically for this destination
   const destinationPackages = useMemo(() => {
@@ -205,6 +207,7 @@ export const DestinationPage: React.FC = () => {
 
   const handleCustomLeadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (leadHoneypot.trim()) return;
     if (!leadName.trim() || !leadPhone.trim() || !isValidEmail(leadEmail)) return;
 
     submitInquiry({
@@ -1228,6 +1231,7 @@ export const DestinationPage: React.FC = () => {
                 </p>
 
                 <form onSubmit={handleCustomLeadSubmit} className="mt-4 space-y-3">
+                  <HoneypotField id="destination-lead-website" value={leadHoneypot} onChange={setLeadHoneypot} />
                   <div>
                     <label className="text-[11px] font-bold text-stone-700 block mb-1">Your Full Name</label>
                     <input

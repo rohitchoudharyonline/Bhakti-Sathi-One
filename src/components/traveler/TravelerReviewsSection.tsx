@@ -8,8 +8,17 @@ export const TravelerReviewsSection: React.FC = () => {
   const jsonLdSchema = {
     "@context": "https://schema.org",
     "@type": "TravelAgency",
-    "name": "Holidays Hunt Travel and Hospitality Private Limited",
-    "url": googleReviewsUrl,
+    "name": "Holidays Hunt Travel and Hospitality Pvt Ltd",
+    "alternateName": "Holidays Hunt",
+    "url": "https://holidayshunt.com",
+    "sameAs": [googleReviewsUrl],
+    "areaServed": "IN",
+    "address": {
+      "@type": "PostalAddress",
+      "addressLocality": "Jammu",
+      "addressRegion": "Jammu & Kashmir",
+      "addressCountry": "IN"
+    },
     "aggregateRating": {
       "@type": "AggregateRating",
       "ratingValue": "4.7",

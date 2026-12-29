@@ -23,6 +23,7 @@ import {
 } from '../data/defaultCmsData';
 import { DEFAULT_REGISTERED_USERS } from '../data/defaultUsersData';
 import { generateBookingNumber, formatBookingNumber } from '../utils/bookingHelper';
+import { trackGaEvent } from '../utils/gaAnalytics';
 import { DESTINATIONS_REGISTRY, DestinationMeta } from '../data/destinationsData';
 import { GuideArticle, GuideCategory } from '../types/guide';
 import { DEFAULT_GUIDES, DEFAULT_GUIDE_CATEGORIES } from '../data/defaultGuidesData';
@@ -1953,8 +1954,9 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const packagesRef = useRef<TourPackage[]>(packages);
   packagesRef.current = packages;
 
-  // Sync to LocalStorage
+  // Sync to LocalStorage (skip empty initial state so cached tours aren't wiped before hydration)
   useEffect(() => {
+    if (packages.length === 0) return;
     try {
       localStorage.setItem(STORAGE_KEYS.PACKAGES, JSON.stringify(packages));
     } catch {}
@@ -2083,14 +2085,18 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (p) {
           const parsed = JSON.parse(p);
           if (Array.isArray(parsed)) {
-            const deletedPkgIds = getDeletedItems('hh_deleted_package_ids');
-            setPackages(parsed
-              .filter((pkg: TourPackage) => !DISALLOWED_DUMMY_PKG_IDS.has(pkg.id))
+            const deletedPkgIds = new Set(getDeletedItems('hh_deleted_package_ids').map((id) => String(id).trim().toLowerCase()));
+            const nextPkgs = parsed
+              .filter((pkg: TourPackage) => {
+                const id = String(pkg?.id || '').trim().toLowerCase();
+                return id && !DISALLOWED_DUMMY_PKG_IDS.has(pkg.id) && !deletedPkgIds.has(id);
+              })
               .map((pkg: TourPackage) => {
                 const cat = normalizePackageCategory(pkg.category || pkg.tourType);
                 return { ...pkg, category: cat, tourType: cat };
-              })
-            );
+              });
+            packagesRef.current = nextPkgs;
+            setPackages(nextPkgs);
           }
         }
         const c = localStorage.getItem(STORAGE_KEYS.BLOG_CATEGORIES);
@@ -2313,6 +2319,7 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   status: String(item.status || '').toLowerCase() === 'published' ? 'published' : item.status,
                 };
               });
+            packagesRef.current = cleaned;
             setPackages(cleaned);
           }
         }
@@ -2764,14 +2771,16 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Packages Operations
   const addPackage = (newPkg: Omit<TourPackage, 'id' | 'createdAt'>): string => {
     const id = `pkg-${Date.now()}`;
+    const nowIso = new Date().toISOString();
     const cleanCat = normalizePackageCategory(newPkg.category || newPkg.tourType);
     const pkgWithId: TourPackage = {
       ...newPkg,
       id,
       category: cleanCat,
       tourType: cleanCat,
-      createdAt: new Date().toISOString(),
-    };
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    } as TourPackage;
     unmarkItemDeleted('hh_deleted_package_ids', id);
     if (pkgWithId.slug) unmarkItemDeleted('hh_deleted_package_ids', pkgWithId.slug);
     markTourPackagesPendingSync([id]);
@@ -2794,7 +2803,8 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...updatedPkg,
       category: cleanCat,
       tourType: cleanCat,
-    };
+      updatedAt: new Date().toISOString(),
+    } as TourPackage;
     markTourPackagesPendingSync([sanitizedPkg.id]);
     const next = packagesRef.current
       .filter((p) => !DISALLOWED_DUMMY_PKG_IDS.has(p.id))
@@ -2865,10 +2875,11 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const togglePublishStatus = (id: string) => {
+    const nowIso = new Date().toISOString();
     markTourPackagesPendingSync([id]);
     const next = packagesRef.current.map((pkg) =>
       pkg.id === id
-        ? { ...pkg, status: (pkg.status === 'published' ? 'draft' : 'published') as 'published' | 'draft' }
+        ? ({ ...pkg, status: (pkg.status === 'published' ? 'draft' : 'published') as 'published' | 'draft', updatedAt: nowIso } as TourPackage)
         : pkg
     );
     packagesRef.current = next;
@@ -2881,8 +2892,11 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const toggleFeatured = (id: string) => {
+    const nowIso = new Date().toISOString();
     markTourPackagesPendingSync([id]);
-    const next = packagesRef.current.map((pkg) => (pkg.id === id ? { ...pkg, featured: !pkg.featured } : pkg));
+    const next = packagesRef.current.map((pkg) =>
+      pkg.id === id ? ({ ...pkg, featured: !pkg.featured, updatedAt: nowIso } as TourPackage) : pkg
+    );
     packagesRef.current = next;
     setPackages(next);
     const serialized = JSON.stringify(next);
@@ -3667,6 +3681,14 @@ export const TourProvider: React.FC<{ children: React.ReactNode }> = ({ children
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ leadData: newInquiry })
     }).catch(err => console.error('Failed to trigger lead notification:', err));
+
+    // Fire GA4 lead event (tagged with traffic_type: 'suspected_bot' only for flagged automation sessions)
+    trackGaEvent('generate_lead', {
+      currency: 'INR',
+      value: inquiry.estimatedTotal || 0,
+      package_id: inquiry.packageId || '',
+      package_title: inquiry.packageTitle || '',
+    });
 
     return id;
   };

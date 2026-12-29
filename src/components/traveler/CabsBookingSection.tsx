@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTours } from '../../context/TourContext';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import {
   Car,
   MapPin,
@@ -109,6 +110,7 @@ export const CabsBookingSection: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState(travelerUser?.email || '');
   const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
 
   const activeCabData = CAB_FLEET.find((c) => c.id === selectedCab) || CAB_FLEET[0];
 
@@ -120,6 +122,7 @@ export const CabsBookingSection: React.FC = () => {
 
   const handleCabBooking = (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim()) return;
     if (!pickupCity.trim() || !customerPhone.trim() || !isValidEmail(customerEmail)) return;
 
     submitInquiry({
@@ -221,6 +224,7 @@ export const CabsBookingSection: React.FC = () => {
           </div>
         ) : (
           <form onSubmit={handleCabBooking} className="mt-6">
+            <HoneypotField id="cabs-booking-website" value={honeypot} onChange={setHoneypot} />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               {/* Pickup City */}
               <div>

@@ -44,6 +44,7 @@ import {
 import { generateTourPDF } from '../../utils/pdfGenerator';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import { Navbar } from '../common/Navbar';
 
 interface Props {
@@ -102,6 +103,7 @@ export const PremiumPackageDetail: React.FC<Props> = ({ pkg, onBack }) => {
   const [date, setDate] = useState('');
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [showPriceInfoModal, setShowPriceInfoModal] = useState(false);
 
@@ -276,6 +278,7 @@ export const PremiumPackageDetail: React.FC<Props> = ({ pkg, onBack }) => {
   );
 
   const sendInquiry = () => {
+    if (honeypot.trim()) return;
     if (!name.trim() || !phone.trim() || !isValidEmail(email) || !date) return;
 
     const rateText = activePriceResult.isPriceOnRequest
@@ -990,6 +993,7 @@ export const PremiumPackageDetail: React.FC<Props> = ({ pkg, onBack }) => {
                 </div>
 
                 <div className="space-y-3.5 mt-3">
+                  <HoneypotField id="package-booking-website" value={honeypot} onChange={setHoneypot} />
                   <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
                     <div>
                       <span className="text-[10px] text-stone-400 uppercase font-black block">

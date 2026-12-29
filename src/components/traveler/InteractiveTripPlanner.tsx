@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useTours } from '../../context/TourContext';
 import { isValidEmail } from '../../utils/validation';
 import { EmailVerificationInput } from '../common/EmailVerificationInput';
+import { HoneypotField } from '../common/HoneypotField';
 import { generateCustomItineraryPdf } from '../../utils/customItineraryPdf';
 import {
   Sparkles,
@@ -43,6 +44,7 @@ export const InteractiveTripPlanner: React.FC = () => {
   const [travelerPhone, setTravelerPhone] = useState('');
   const [travelerEmail, setTravelerEmail] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
 
   const HOLIDAY_DESTINATIONS = [
     { label: 'Jammu & Kashmir' },
@@ -99,6 +101,7 @@ export const InteractiveTripPlanner: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim()) return;
     if (!travelerName.trim() || !travelerPhone.trim() || !isValidEmail(travelerEmail)) return;
 
     submitInquiry({
@@ -230,6 +233,7 @@ Please provide the detailed custom itinerary and package quotation.`;
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-6">
+                <HoneypotField id="trip-planner-website" value={honeypot} onChange={setHoneypot} />
                 {/* Step 1: Destination */}
                 <div>
                   <label className="text-xs font-black uppercase text-stone-700 block mb-2.5 flex items-center gap-2">
